@@ -1,0 +1,46 @@
+info:
+  name: 19 Create Referenced Entity B
+  type: http
+  seq: 19
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/record"
+  headers:
+    - name: content-type
+      value: application/json
+    - name: accept
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "Title": "Referenced Entity B",
+        "ReferenceNumber": "2",
+        "Quantity": 1
+      }
+  auth:
+    type: bearer
+    token: "{{authToken}}"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.status === 200) {
+          bru.setEnvVar("labeledEntityIdB", String(res.body.ID));
+        }
+    - type: tests
+      code: |-
+        test("Returns 200", function() {
+          expect(res.status).to.equal(200);
+        });
+        test("ReferenceNumber is set", function() {
+          expect(res.body.ReferenceNumber).to.equal("2");
+        });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

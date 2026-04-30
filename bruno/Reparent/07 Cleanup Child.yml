@@ -5,7 +5,7 @@ info:
 
 http:
   method: DELETE
-  url: "{{baseUrl}}/api/entity/{{reparentChildId}}"
+  url: "{{baseUrl}}/api/record/{{reparentChildId}}"
   headers:
     - name: accept
       value: application/json

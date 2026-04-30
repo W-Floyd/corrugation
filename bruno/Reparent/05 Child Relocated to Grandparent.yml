@@ -5,7 +5,7 @@ info:
 
 http:
   method: GET
-  url: "{{baseUrl}}/api/entity/{{reparentChildId}}"
+  url: "{{baseUrl}}/api/record/{{reparentChildId}}"
   headers:
     - name: accept
       value: application/json
@@ -20,6 +20,6 @@ runtime:
         test("Returns 200", function() {
           expect(res.status).to.equal(200);
         });
-        test("Child location is now grandparent", function() {
-          expect(String(res.body.location)).to.equal(bru.getVar("reparentGrandparentId"));
+        test("Child ParentID is now grandparent", function() {
+          expect(String(res.body.ParentID)).to.equal(bru.getVar("reparentGrandparentId"));
         });

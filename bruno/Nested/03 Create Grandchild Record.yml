@@ -1,0 +1,45 @@
+info:
+  name: Create Grandchild Entity
+  type: http
+  seq: 3
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/record"
+  headers:
+    - name: content-type
+      value: application/json
+    - name: accept
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "Title": "Grandchild Box",
+        "Description": "Nested inside Child Box",
+        "ParentID": {{childId}},
+        "Quantity": 1,
+        "Tags": [{"Title": "grandchild"}]
+      }
+  auth:
+    type: bearer
+    token: "{{authToken}}"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.status === 200) {
+          bru.setVar("grandchildId", String(res.body.ID));
+        }
+    - type: tests
+      code: |-
+        test("Returns 200", function() {
+          expect(res.status).to.equal(200);
+        });
+        test("Returns grandchild record ID", function() {
+          expect(res.body.ID).to.be.a("number").and.greaterThan(0);
+        });
+        test("ParentID is set correctly", function() {
+          expect(res.body.ParentID).to.equal(parseInt(bru.getVar("childId")));
+        });
