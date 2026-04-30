@@ -1,7 +1,7 @@
 info:
-  name: Download Artifact
+  name: 05 Download Artifact
   type: http
-  seq: 2
+  seq: 5
 
 http:
   method: GET
@@ -26,3 +26,9 @@ runtime:
           const webp = buf.slice(8, 12).toString('ascii') === 'WEBP';
           expect(riff && webp).to.be.true;
         });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

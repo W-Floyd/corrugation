@@ -1,7 +1,7 @@
 info:
-  name: Upload Artifact
+  name: 03 Upload Artifact
   type: http
-  seq: 1
+  seq: 3
 
 http:
   method: POST
@@ -13,9 +13,9 @@ http:
     type: multipart-form
     data:
       - name: file
+        type: file
         value:
           - ./fixtures/sample.jpg
-        type: file
   auth:
     type: bearer
     token: "{{authToken}}"
@@ -36,3 +36,9 @@ runtime:
         test("Returns artifact ID as number", function() {
           expect(res.body).to.be.a("number").and.greaterThan(0);
         });
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5

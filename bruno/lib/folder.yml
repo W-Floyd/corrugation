@@ -1,6 +1,6 @@
 info:
-  name: Store
+  name: lib
   type: folder
-  seq: 2
+  seq: 9
 
 request: {}
