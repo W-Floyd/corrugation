@@ -37,29 +37,26 @@ func saveGlobalConfig(cfg GlobalConfig) error {
 	return db.Save(&cfg).Error
 }
 
-// SetInitialInfinityConfig seeds GlobalConfig with CLI flag values only when
-// the fields are empty (i.e. first run or never set via the settings page).
+// SetInitialInfinityConfig writes CLI/env-var values to GlobalConfig.
+// Non-empty values always overwrite the DB so the compose file wins on
+// every restart. docPrefix may legitimately be empty so it only seeds.
 func SetInitialInfinityConfig(text, image, queryPrefix, docPrefix string) error {
 	cfg, err := loadGlobalConfig()
 	if err != nil {
 		return err
 	}
 	changed := false
-	if cfg.InfinityTextModel == "" {
-		cfg.InfinityTextModel = text
-		changed = true
+	set := func(dst *string, val string) {
+		if val != "" && *dst != val {
+			*dst = val
+			changed = true
+		}
 	}
-	if cfg.InfinityImageModel == "" {
-		cfg.InfinityImageModel = image
-		changed = true
-	}
-	if cfg.InfinityTextQueryPrefix == "" {
-		cfg.InfinityTextQueryPrefix = queryPrefix
-		changed = true
-	}
-	// docPrefix is legitimately empty, so seed unconditionally on first run
-	// (detected by text model being empty before the update above).
-	if changed {
+	set(&cfg.InfinityTextModel, text)
+	set(&cfg.InfinityImageModel, image)
+	set(&cfg.InfinityTextQueryPrefix, queryPrefix)
+	// docPrefix is legitimately empty; only seed when text model was just set.
+	if cfg.InfinityTextDocumentPrefix == "" && changed {
 		cfg.InfinityTextDocumentPrefix = docPrefix
 	}
 	if changed {
