@@ -38,14 +38,18 @@ type Options struct {
 	EmbeddingConcurrency       int    `help:"Max parallel embedding requests" default:"4"`
 	SuggestionConcurrency      int    `help:"Max parallel Ollama suggestion requests" default:"1"`
 	InfinityAddress            string `help:"Infinity embeddings server address" default:"http://localhost:8002"`
-	InfinityTextModel          string `help:"Infinity text embeddings model ID" default:"BAAI/bge-large-en-v1.5"`
-	InfinityImageModel         string `help:"Infinity image embeddings model ID" default:"openai/clip-vit-large-patch14"`
-	InfinityTextQueryPrefix    string `help:"Prefix prepended to text search queries before embedding" default:"Represent this sentence for searching relevant passages: "`
+	// The settings below are also editable in the admin UI and stored in the
+	// database. They deliberately have no default: tag — a set value overwrites
+	// the stored config on every start, so a default would make the UI fields
+	// silently revert on restart. Built-in defaults live in backend/constants.go.
+	InfinityTextModel          string `help:"Infinity text embeddings model ID (default BAAI/bge-large-en-v1.5)"`
+	InfinityImageModel         string `help:"Infinity image embeddings model ID (default openai/clip-vit-large-patch14)"`
+	InfinityTextQueryPrefix    string `help:"Prefix prepended to text search queries before embedding (default \"Represent this sentence for searching relevant passages: \")"`
 	InfinityTextDocumentPrefix string `help:"Prefix prepended to text documents before embedding" default:""`
-	OllamaAddress              string `help:"Ollama server address for image content suggestions" default:"http://localhost:11434"`
-	OllamaVisionModel          string `help:"Ollama vision model for image content suggestions" default:"moondream"`
-	OllamaNumCtx               int    `help:"Ollama context window size for image suggestions" default:"4096"`
-	OllamaImageMaxDim          int    `help:"Max image dimension (px) sent to Ollama; 0 = no resize" default:"512"`
+	OllamaAddress              string `help:"Ollama server address for image content suggestions (default http://localhost:11434)"`
+	OllamaVisionModel          string `help:"Ollama vision model for image content suggestions (default moondream)"`
+	OllamaNumCtx               int    `help:"Ollama context window size for image suggestions (default 4096)"`
+	OllamaImageMaxDim          int    `help:"Max image dimension (px) sent to Ollama; 0 = no resize (default 512)"`
 	OllamaSuggestPrompt        string `help:"Prompt sent to Ollama vision model for content suggestions; empty = built-in default" default:""`
 	LegacyImportUser           string `help:"Username for legacy imports" default:"legacy"`
 	PprofAddr                  string `help:"pprof HTTP listener address; empty to disable" default:""`

@@ -63,6 +63,13 @@ const globalConfig = ref({
   ollamaNumCtx: 4096,
   ollamaImageMaxDim: 512,
   ollamaSuggestPrompt: "",
+  envInfinityTextModel: "",
+  envInfinityImageModel: "",
+  envInfinityQueryPrefix: "",
+  envOllamaAddress: "",
+  envOllamaVisionModel: "",
+  envOllamaNumCtx: 0,
+  envOllamaImageMaxDim: 0,
 });
 
 const allBarcodeFormats = ref<{ value: string; label: string }[]>([]);
@@ -199,6 +206,48 @@ watch(suggestionJobsShowAll, (v) =>
 );
 
 const isAdmin = computed(() => authStore.isAdmin);
+
+// Returns a warning string when the current global value differs from the env var
+// and will be overridden on next restart. Empty strings and non-positive numbers
+// never overwrite the DB on startup, so they produce no warning.
+function envOverrideWarning(
+  current: string | number,
+  envVal: string | number,
+): string | null {
+  if (typeof envVal === "number" ? envVal <= 0 : envVal === "") return null;
+  return String(current) !== String(envVal)
+    ? `Will revert to "${envVal}" on next restart (set by env var / CLI flag)`
+    : null;
+}
+
+// Per-field env-override warnings for the global config form.
+const envWarnings = computed(() => {
+  const g = globalConfig.value;
+  return {
+    infinityTextModel: envOverrideWarning(
+      g.infinityTextModel,
+      g.envInfinityTextModel,
+    ),
+    infinityImageModel: envOverrideWarning(
+      g.infinityImageModel,
+      g.envInfinityImageModel,
+    ),
+    infinityTextQueryPrefix: envOverrideWarning(
+      g.infinityTextQueryPrefix,
+      g.envInfinityQueryPrefix,
+    ),
+    ollamaAddress: envOverrideWarning(g.ollamaAddress, g.envOllamaAddress),
+    ollamaVisionModel: envOverrideWarning(
+      g.ollamaVisionModel,
+      g.envOllamaVisionModel,
+    ),
+    ollamaNumCtx: envOverrideWarning(g.ollamaNumCtx, g.envOllamaNumCtx),
+    ollamaImageMaxDim: envOverrideWarning(
+      g.ollamaImageMaxDim,
+      g.envOllamaImageMaxDim,
+    ),
+  };
+});
 
 // Returns true when a user Infinity field has been overridden from the global value.
 const infinityUserOverrides = computed(() => ({
@@ -368,6 +417,13 @@ async function loadGlobalConfig() {
       ollamaNumCtx: cfg.ollamaNumCtx ?? 4096,
       ollamaImageMaxDim: cfg.ollamaImageMaxDim ?? 512,
       ollamaSuggestPrompt: cfg.ollamaSuggestPrompt ?? "",
+      envInfinityTextModel: cfg.envInfinityTextModel ?? "",
+      envInfinityImageModel: cfg.envInfinityImageModel ?? "",
+      envInfinityQueryPrefix: cfg.envInfinityQueryPrefix ?? "",
+      envOllamaAddress: cfg.envOllamaAddress ?? "",
+      envOllamaVisionModel: cfg.envOllamaVisionModel ?? "",
+      envOllamaNumCtx: cfg.envOllamaNumCtx ?? 0,
+      envOllamaImageMaxDim: cfg.envOllamaImageMaxDim ?? 0,
     };
   } catch {
     // toast already shown
@@ -1224,6 +1280,12 @@ onMounted(() => {
               type="text"
               class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800"
             />
+            <p
+              v-if="envWarnings.infinityTextModel"
+              class="mt-1 text-xs text-amber-600 dark:text-amber-400"
+            >
+              {{ envWarnings.infinityTextModel }}
+            </p>
           </div>
 
           <div>
@@ -1235,6 +1297,12 @@ onMounted(() => {
               type="text"
               class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800"
             />
+            <p
+              v-if="envWarnings.infinityImageModel"
+              class="mt-1 text-xs text-amber-600 dark:text-amber-400"
+            >
+              {{ envWarnings.infinityImageModel }}
+            </p>
           </div>
 
           <div>
@@ -1246,6 +1314,12 @@ onMounted(() => {
               type="text"
               class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800"
             />
+            <p
+              v-if="envWarnings.infinityTextQueryPrefix"
+              class="mt-1 text-xs text-amber-600 dark:text-amber-400"
+            >
+              {{ envWarnings.infinityTextQueryPrefix }}
+            </p>
           </div>
 
           <div>
@@ -1297,6 +1371,12 @@ onMounted(() => {
               class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800"
               @blur="loadOllamaModels"
             />
+            <p
+              v-if="envWarnings.ollamaAddress"
+              class="mt-1 text-xs text-amber-600 dark:text-amber-400"
+            >
+              {{ envWarnings.ollamaAddress }}
+            </p>
           </div>
 
           <div>
@@ -1346,6 +1426,12 @@ onMounted(() => {
                 available.
               </span>
             </p>
+            <p
+              v-if="envWarnings.ollamaVisionModel"
+              class="mt-1 text-xs text-amber-600 dark:text-amber-400"
+            >
+              {{ envWarnings.ollamaVisionModel }}
+            </p>
           </div>
 
           <div>
@@ -1389,6 +1475,12 @@ onMounted(() => {
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
               Increase if you see "context limit hit" warnings in Ollama logs.
             </p>
+            <p
+              v-if="envWarnings.ollamaNumCtx"
+              class="mt-1 text-xs text-amber-600 dark:text-amber-400"
+            >
+              {{ envWarnings.ollamaNumCtx }}
+            </p>
           </div>
 
           <div>
@@ -1406,6 +1498,12 @@ onMounted(() => {
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
               Images are resized to fit within this square before sending. 0 =
               no resize.
+            </p>
+            <p
+              v-if="envWarnings.ollamaImageMaxDim"
+              class="mt-1 text-xs text-amber-600 dark:text-amber-400"
+            >
+              {{ envWarnings.ollamaImageMaxDim }}
             </p>
           </div>
 

@@ -47,6 +47,15 @@ type GlobalConfigBody struct {
 	OllamaNumCtx               int    `json:"ollamaNumCtx" doc:"Ollama context window size (num_ctx) for image suggestions"`
 	OllamaImageMaxDim          int    `json:"ollamaImageMaxDim" doc:"Max image dimension (px) before sending to Ollama; 0 = no resize"`
 	OllamaSuggestPrompt        string `json:"ollamaSuggestPrompt" doc:"Prompt sent to Ollama for content suggestions; empty = built-in default"`
+
+	// Read-only: values that will be applied from env vars on next restart.
+	EnvInfinityTextModel   string `json:"envInfinityTextModel" doc:"Infinity text model from env/CLI"`
+	EnvInfinityImageModel  string `json:"envInfinityImageModel" doc:"Infinity image model from env/CLI"`
+	EnvInfinityQueryPrefix string `json:"envInfinityQueryPrefix" doc:"Infinity text query prefix from env/CLI"`
+	EnvOllamaAddress       string `json:"envOllamaAddress" doc:"Ollama address from env/CLI"`
+	EnvOllamaVisionModel   string `json:"envOllamaVisionModel" doc:"Ollama vision model from env/CLI"`
+	EnvOllamaNumCtx        int    `json:"envOllamaNumCtx" doc:"Ollama num_ctx from env/CLI"`
+	EnvOllamaImageMaxDim   int    `json:"envOllamaImageMaxDim" doc:"Ollama image max dim from env/CLI"`
 }
 
 type UserConfigBody struct {
@@ -106,8 +115,12 @@ func GetGlobalConfig(_ context.Context, _ *struct{}) (output *struct{ Body Globa
 	if err != nil {
 		return
 	}
-	// Return effective Ollama values so fields always show what's actually running.
+	// Return effective values so fields always show what's actually running,
+	// rather than blanks when a setting falls back to its built-in default.
 	effectiveAddr, effectiveModel, effectivePrompt, effectiveNumCtx, effectiveImageMaxDim := effectiveOllamaConfig()
+	effInfText, effInfImage, effInfQueryPrefix, effInfDocPrefix := effectiveInfinityConfig(nil)
+	envOllamaAddr, envOllamaModel, envOllamaNumCtx, envOllamaImageMaxDim := EnvOllamaConfig()
+	envInfText, envInfImage, envInfQueryPrefix, _ := EnvInfinityConfig()
 	output = &struct{ Body GlobalConfigBody }{Body: GlobalConfigBody{
 		LogLevel:                          cfg.LogLevel,
 		BackfillLegacyEmbeddingsOnStart:   cfg.BackfillLegacyEmbeddingsOnStart,
@@ -116,10 +129,10 @@ func GetGlobalConfig(_ context.Context, _ *struct{}) (output *struct{ Body Globa
 		BackfillArtifactOwnersOnStart:     cfg.BackfillArtifactOwnersOnStart,
 		BackfillSuggestionsOnStart:        cfg.BackfillSuggestionsOnStart,
 		AllowLocalUsernameLogin:           cfg.AllowLocalUsernameLogin,
-		InfinityTextModel:                 cfg.InfinityTextModel,
-		InfinityImageModel:                cfg.InfinityImageModel,
-		InfinityTextQueryPrefix:           cfg.InfinityTextQueryPrefix,
-		InfinityTextDocumentPrefix:        cfg.InfinityTextDocumentPrefix,
+		InfinityTextModel:                 effInfText,
+		InfinityImageModel:                effInfImage,
+		InfinityTextQueryPrefix:           effInfQueryPrefix,
+		InfinityTextDocumentPrefix:        effInfDocPrefix,
 		EnabledBarcodeFormats:             barcodeFormatsToSlice(cfg.EnabledBarcodeFormats),
 		MaximumEmbeddingDimensions:        cfg.MaximumEmbeddingDimensions,
 		OllamaAddress:                     effectiveAddr,
@@ -127,6 +140,13 @@ func GetGlobalConfig(_ context.Context, _ *struct{}) (output *struct{ Body Globa
 		OllamaNumCtx:                      effectiveNumCtx,
 		OllamaImageMaxDim:                 effectiveImageMaxDim,
 		OllamaSuggestPrompt:               effectivePrompt,
+		EnvInfinityTextModel:              envInfText,
+		EnvInfinityImageModel:             envInfImage,
+		EnvInfinityQueryPrefix:            envInfQueryPrefix,
+		EnvOllamaAddress:                  envOllamaAddr,
+		EnvOllamaVisionModel:              envOllamaModel,
+		EnvOllamaNumCtx:                   envOllamaNumCtx,
+		EnvOllamaImageMaxDim:              envOllamaImageMaxDim,
 	}}
 	return
 }

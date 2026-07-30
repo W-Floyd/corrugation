@@ -298,6 +298,13 @@ export const api = {
     ollamaNumCtx: number;
     ollamaImageMaxDim: number;
     ollamaSuggestPrompt: string;
+    envInfinityTextModel: string;
+    envInfinityImageModel: string;
+    envInfinityQueryPrefix: string;
+    envOllamaAddress: string;
+    envOllamaVisionModel: string;
+    envOllamaNumCtx: number;
+    envOllamaImageMaxDim: number;
   }> {
     const response = await apiFetch("/api/config/global");
     return response.json();
