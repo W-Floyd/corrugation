@@ -393,11 +393,11 @@ func GetRecords(ctx context.Context, ID *uint, childrenDepth *int, parentDepth *
 			sa, sb := avgScore(a), avgScore(b)
 			if sa > sb {
 				return -1
-				} else if sa < sb {
+			} else if sa < sb {
 				return 1
-				}
+			}
 			return 0
-			})
+		})
 
 		// Combine: exact matches first, then other matches
 		recordIDs = append(exactMatches, otherMatches...)
