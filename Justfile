@@ -1,9 +1,5 @@
-remote := '192.168.1.2'
-compose := '/home/william/Documents/newDocker/docker-compose.yml'
-image := 'ghcr.io/w-floyd/corrugation:latest'
-
 # Build locally, ship over ssh, recreate only the corrugation service.
-deploy remote=remote compose=compose image=image platform='linux/amd64':
+deploy remote compose image='ghcr.io/w-floyd/corrugation:latest' platform='linux/amd64':
     #!/usr/bin/env bash
     set -euo pipefail
     docker buildx build --platform "{{ platform }}" --load -t "{{ image }}" .
