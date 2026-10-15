@@ -160,11 +160,26 @@ func generateMissingRecordEmbeddings(ctx context.Context, recordIDs []uint, embe
 	textModel, _, _, _ := effectiveInfinityConfig(user)
 	maxDims := effectiveMaxEmbeddingDimensions(user)
 
+	var missing []uint
 	for _, id := range recordIDs {
 		if !embeddedIDs[id] {
-			EnqueueEmbeddingJob(JobTypeRecord, id, userID, username, textModel, source, maxDims)
-			enqueued = append(enqueued, id)
+			missing = append(missing, id)
 		}
+	}
+
+	// Empty-text records can never be embedded; enqueueing them would report search as partial forever.
+	var withText []Record
+	if len(missing) > 0 {
+		if err = db.Select("id", "title", "reference_number", "description").Where("id IN ?", missing).Find(&withText).Error; err != nil {
+			return
+		}
+	}
+	for _, r := range withText {
+		if recordEmbeddingText(r) == "" {
+			continue
+		}
+		EnqueueEmbeddingJob(JobTypeRecord, r.ID, userID, username, textModel, source, maxDims)
+		enqueued = append(enqueued, r.ID)
 	}
 	Log.Infow("generateMissingRecordEmbeddings", "source", source, "username", username, "total", len(recordIDs), "enqueued", len(enqueued))
 	return
