@@ -236,8 +236,40 @@ const moveUp = (): void => {
   }
 };
 
-const filteredMoveRecords = computed(() => {
-  const term = recordsStore.moveSearchtext.toLowerCase().trim();
+const formatOptionSegments = (
+  recordId: number,
+): { text: string; isRef: boolean }[] => {
+  const tree: { text: string; isRef: boolean }[] = [];
+  let target = recordId;
+  while (target !== 0) {
+    const elem = recordsStore.recordMap[target];
+    if (!elem) {
+      tree.push({ text: target.toString(), isRef: false });
+      break;
+    }
+    if (elem.Title) {
+      tree.push({ text: elem.Title, isRef: false });
+    } else if (elem.ReferenceNumber) {
+      tree.push({
+        text: `#${elem.ReferenceNumber}`,
+        isRef: true,
+      });
+    } else {
+      tree.push({ text: target.toString(), isRef: false });
+    }
+    target = elem.ParentID ?? 0;
+  }
+  tree.push({ text: "World", isRef: false });
+  tree.reverse();
+  return tree;
+};
+
+type MoveCandidate = { record: BackendRecord; label: string; haystack: string };
+
+// Built once per open dialog, not per keystroke: every card shares the store's
+// search text, so per-card work here multiplies by the number of cards shown.
+const moveCandidates = computed((): MoveCandidate[] => {
+  if (!props.confirmMove) return [];
   const world: BackendRecord = {
     ID: 0,
     Title: "World",
@@ -247,22 +279,34 @@ const filteredMoveRecords = computed(() => {
     ParentID: 0,
     ReferenceNumber: null,
   };
-  const candidates: BackendRecord[] = [
+  return [
     ...Object.values(recordsStore.recordMap).filter(
       (e) =>
         e.ID !== props.appRecord.ID &&
         !isDescendantOf(e.ID, props.appRecord.ID),
     ),
     world,
-  ];
-  if (!term) return candidates;
-  return candidates.filter(
-    (e) =>
-      e.Title?.toLowerCase().includes(term) ||
-      e.Description?.toLowerCase().includes(term) ||
-      e.ID.toString().includes(term) ||
-      e.ReferenceNumber?.toString().includes(term),
-  );
+  ].map((record) => ({
+    record,
+    label: formatOptionSegments(record.ID)
+      .map((s) => s.text)
+      .join("/"),
+    haystack: [
+      record.Title,
+      record.Description,
+      record.ID,
+      record.ReferenceNumber,
+    ]
+      .filter((v) => v != null)
+      .join("\n")
+      .toLowerCase(),
+  }));
+});
+
+const filteredMoveRecords = computed((): MoveCandidate[] => {
+  const term = recordsStore.moveSearchtext.toLowerCase().trim();
+  if (!term) return moveCandidates.value;
+  return moveCandidates.value.filter((c) => c.haystack.includes(term));
 });
 
 const currentLocationName = computed(() => {
@@ -318,7 +362,7 @@ watch(
       const hasSearch = recordsStore.moveSearchtext.trim() !== "";
       moveTargetLocation.value =
         hasSearch && results.length > 0
-          ? (results[0]?.ID ?? 0)
+          ? (results[0]?.record.ID ?? 0)
           : recordsStore.currentRecord;
       window.addEventListener("keydown", handleMoveKeydown, true);
       nextTick(() => moveSearchInputRef.value?.focus());
@@ -330,41 +374,14 @@ watch(
 
 watch(filteredMoveRecords, (results) => {
   if (!props.confirmMove) return;
-  if (results.some((r) => r.ID === moveTargetLocation.value)) return;
+  if (results.some((r) => r.record.ID === moveTargetLocation.value)) return;
   const term = recordsStore.moveSearchtext.toLowerCase().trim();
   const byRef =
-    term && results.find((r) => r.ReferenceNumber?.toLowerCase() === term);
-  const byId = term && results.find((r) => r.ID.toString() === term);
-  moveTargetLocation.value = (byRef || byId || results[0])?.ID ?? 0;
+    term &&
+    results.find((r) => r.record.ReferenceNumber?.toLowerCase() === term);
+  const byId = term && results.find((r) => r.record.ID.toString() === term);
+  moveTargetLocation.value = (byRef || byId || results[0])?.record.ID ?? 0;
 });
-
-const formatOptionSegments = (
-  recordId: number,
-): { text: string; isRef: boolean }[] => {
-  const tree: { text: string; isRef: boolean }[] = [];
-  let target = recordId;
-  while (target !== 0) {
-    const elem = recordsStore.recordMap[target];
-    if (!elem) {
-      tree.push({ text: target.toString(), isRef: false });
-      break;
-    }
-    if (elem.Title) {
-      tree.push({ text: elem.Title, isRef: false });
-    } else if (elem.ReferenceNumber) {
-      tree.push({
-        text: `#${elem.ReferenceNumber}`,
-        isRef: true,
-      });
-    } else {
-      tree.push({ text: target.toString(), isRef: false });
-    }
-    target = elem.ParentID ?? 0;
-  }
-  tree.push({ text: "World", isRef: false });
-  tree.reverse();
-  return tree;
-};
 
 watch(
   () => props.isSelected,
@@ -839,14 +856,10 @@ defineExpose({ cardEl });
       >
         <option
           v-for="loc in filteredMoveRecords"
-          :key="loc.ID"
-          :value="loc.ID"
+          :key="loc.record.ID"
+          :value="loc.record.ID"
         >
-          {{
-            formatOptionSegments(loc.ID)
-              .map((s) => s.text)
-              .join("/")
-          }}
+          {{ loc.label }}
         </option>
       </select>
       <div class="flex flex-wrap items-center gap-2">
