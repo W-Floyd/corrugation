@@ -476,11 +476,14 @@ watch(
 watch(
   () => route.query.record,
   async (newId) => {
-    const id = parseInt(newId as string, 10);
-    if (!isNaN(id)) {
+    // No ?record means the top level.
+    const id = newId ? parseInt(newId as string, 10) : 0;
+    if (!isNaN(id) && id !== recordsStore.currentRecord) {
       await recordsStore.setCurrentRecord(id);
     }
   },
+  // Also apply the URL on page load, not only on later navigation.
+  { immediate: true },
 );
 </script>
 
