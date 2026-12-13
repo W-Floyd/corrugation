@@ -55,6 +55,42 @@ func SearchByArtifact(ctx context.Context, search string, artifactRecordMap map[
 	return
 }
 
+// suggestionsNotToEnqueue returns artifacts search must not queue suggestion
+// jobs for, since a job could never produce a text embedding for them, or the
+// retry loop owns them.
+func suggestionsNotToEnqueue(artifactIDs []uint, ollamaModel, promptHash string) (map[uint]bool, error) {
+	skip := map[uint]bool{}
+	var ids []uint
+	if err := db.Model(&Artifact{}).
+		Joins("JOIN records r ON r.id = artifacts.record_id").
+		Where("artifacts.id IN ? AND r.exclude_from_suggestion_search = 1", artifactIDs).
+		Pluck("artifacts.id", &ids).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		skip[id] = true
+	}
+	ids = nil
+	if err := db.Model(&ArtifactSuggestion{}).
+		Where("artifact_id IN ? AND ollama_model = ? AND prompt_hash = ? AND name = '' AND description = ''", artifactIDs, ollamaModel, promptHash).
+		Pluck("artifact_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		skip[id] = true
+	}
+	ids = nil
+	if err := db.Model(&SuggestionJob{}).
+		Where("artifact_id IN ? AND ollama_model = ? AND status = ?", artifactIDs, ollamaModel, JobStatusFailed).
+		Pluck("artifact_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		skip[id] = true
+	}
+	return skip, nil
+}
+
 // SearchBySuggestion searches using text embeddings stored on artifacts
 // (generated from Ollama suggestion content) rather than record fields.
 func SearchBySuggestion(ctx context.Context, search string, artifactRecordMap map[uint]*uint) (recordResults []struct {
@@ -134,9 +170,13 @@ func SearchBySuggestion(ctx context.Context, search string, artifactRecordMap ma
 			embeddedArtifacts[*emb.ArtifactID] = true
 		}
 	}
-	_, ollamaModel, _, _, _ := effectiveOllamaConfig()
+	_, ollamaModel, prompt, _, _ := effectiveOllamaConfig(user)
+	skip, err := suggestionsNotToEnqueue(artifactIDs, ollamaModel, InputHash(prompt))
+	if err != nil {
+		return
+	}
 	for artifactID, recordID := range artifactRecordMap {
-		if recordID == nil || embeddedArtifacts[artifactID] {
+		if recordID == nil || embeddedArtifacts[artifactID] || skip[artifactID] {
 			continue
 		}
 		EnqueueSuggestionJob(artifactID, nil, UsernameFromContext(ctx), ollamaModel, "search")

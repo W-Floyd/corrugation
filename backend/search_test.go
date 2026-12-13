@@ -607,3 +607,90 @@ func TestSrchImageSearchEndpoint(t *testing.T) {
 		}
 	})
 }
+
+// Searching again after all indexing work has settled must not queue more:
+// the frontend re-runs searches and loads every result's thumbnail.
+func TestSrchRepeatSearchSettles(t *testing.T) {
+	red := color.RGBA{255, 0, 0, 255}
+	const q = "/api/records?global=true&searchImage=true&searchTextEmbedded=true&searchSuggested=true&search=apple"
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, o *cfgFakeOllama)
+	}{
+		{"records with images", func(t *testing.T, o *cfgFakeOllama) {
+			srchArtifact(t, srchRecord(t, "apple", nil), red)
+		}},
+		{"image model overridden in global config", func(t *testing.T, o *cfgFakeOllama) {
+			cfg, _ := loadGlobalConfig()
+			cfg.InfinityImageModel = "custom/clip"
+			if err := saveGlobalConfig(cfg); err != nil {
+				t.Fatal(err)
+			}
+			srchArtifact(t, srchRecord(t, "apple", nil), red)
+		}},
+		{"record opted out of suggestion search", func(t *testing.T, o *cfgFakeOllama) {
+			r := srchRecord(t, "apple", nil)
+			db.Model(&Record{}).Where("id = ?", r).Update("exclude_from_suggestion_search", true)
+			srchArtifact(t, r, red)
+		}},
+		{"suggestion with no text", func(t *testing.T, o *cfgFakeOllama) {
+			o.response = `{"name":"","description":""}`
+			srchArtifact(t, srchRecord(t, "apple", nil), red)
+		}},
+		{"suggestion stored without its text embedding", func(t *testing.T, o *cfgFakeOllama) {
+			a := srchArtifact(t, srchRecord(t, "apple", nil), red)
+			_, model, prompt, _, _ := effectiveOllamaConfig()
+			if err := saveSuggestion(a, model, InputHash(prompt), ItemSuggestions{Name: "Red Apple"}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"ollama failing", func(t *testing.T, o *cfgFakeOllama) {
+			o.status = http.StatusInternalServerError
+			srchArtifact(t, srchRecord(t, "apple", nil), red)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			api := srchSetup(t)
+			o := cfgStartOllama(t)
+			tt.setup(t, o)
+
+			counts := func() [3]int64 {
+				var e, s int64
+				db.Model(&EmbeddingJob{}).Count(&e)
+				db.Model(&SuggestionJob{}).Count(&s)
+				return [3]int64{e, s, int64(len(o.generateCalls()))}
+			}
+			var code int
+			searchAndSettle := func() {
+				resp := api.Get(q)
+				code = resp.Code
+				for _, r := range srchRecords(t, resp) {
+					for _, a := range r.Artifacts {
+						api.Get(fmt.Sprintf("/api/artifact/%d", a.ID))
+					}
+				}
+				srchRunJobs(t)
+				var ids []uint
+				db.Model(&SuggestionJob{}).Where("status = ?", JobStatusPending).Pluck("id", &ids)
+				for _, id := range ids {
+					processSuggestionJob(id)
+				}
+				srchRunJobs(t)
+				srchDrainQueue()
+			}
+
+			for range 3 {
+				searchAndSettle()
+			}
+			before := counts()
+			searchAndSettle()
+			if after := counts(); after != before {
+				t.Errorf("repeat search queued work: [embedding jobs, suggestion jobs, ollama calls] %v -> %v", before, after)
+			}
+			if code != http.StatusOK {
+				t.Errorf("settled search status %d, want 200", code)
+			}
+		})
+	}
+}

@@ -62,7 +62,7 @@ func GetArtifact(ctx context.Context, input *struct {
 	ID       uint `path:"id" example:"1" doc:"Artifact ID to get"`
 	Original bool `query:"original" doc:"Return the original file instead of the preview" required:"false"`
 }) (output *BytesOutput, err error) {
-	username, user, userID, err := UserFromContext(ctx)
+	_, _, userID, err := UserFromContext(ctx)
 	if err != nil {
 		return
 	}
@@ -71,9 +71,6 @@ func GetArtifact(ctx context.Context, input *struct {
 	if err != nil {
 		return
 	}
-
-	_, imageModel, _, _ := effectiveInfinityConfig(user)
-	EnqueueEmbeddingJob(JobTypeArtifact, artifact.ID, userID, username, imageModel, "search", effectiveMaxEmbeddingDimensions(user))
 
 	etag := fmt.Sprintf(`"%d"`, artifact.UpdatedAt.UnixMilli())
 

@@ -231,12 +231,20 @@ func processSuggestionJob(jobID uint) {
 	}
 	_, _, currentPrompt, _, _ := effectiveOllamaConfig(jobUser)
 	promptHash := InputHash(currentPrompt)
-	var count int64
-	db.Model(&ArtifactSuggestion{}).
-		Where("artifact_id = ? AND ollama_model = ? AND prompt_hash = ?", job.ArtifactID, job.OllamaModel, promptHash).
-		Count(&count)
-	if count > 0 {
-		db.Model(&job).Update("status", JobStatusDone)
+	var existing []ArtifactSuggestion
+	db.Where("artifact_id = ? AND ollama_model = ? AND prompt_hash = ?", job.ArtifactID, job.OllamaModel, promptHash).
+		Limit(1).Find(&existing)
+	if len(existing) > 0 {
+		// The text embedding can be missing (e.g. text model changed); rebuild it
+		// from the stored suggestion instead of asking Ollama again.
+		ctx := context.WithValue(dbCtx, usernameContextKey, job.Username)
+		s := ItemSuggestions{Name: existing[0].Name, Description: existing[0].Description}
+		status := JobStatusDone
+		if err := ensureSuggestionTextEmbedding(job.ArtifactID, s, ctx); err != nil {
+			Log.Errorw("suggestion embedding rebuild failed", "jobID", job.ID, "artifactID", job.ArtifactID, "error", err)
+			status = JobStatusFailed
+		}
+		db.Model(&job).Update("status", status)
 		broadcastSuggestionProgress(job)
 		return
 	}
@@ -318,6 +326,23 @@ func processArtifactSuggestionJob(artifactID uint, ollamaModel string, ctx conte
 	}
 
 	return saveSuggestionTextEmbedding(artifactID, suggestions, ctx)
+}
+
+// ensureSuggestionTextEmbedding embeds s only if the artifact has no text embedding for the current text model.
+func ensureSuggestionTextEmbedding(artifactID uint, s ItemSuggestions, ctx context.Context) error {
+	_, user, _, err := UserFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	textModel, _, _, _ := effectiveInfinityConfig(user)
+	var n int64
+	if err = db.Model(&Embedding{}).Where("artifact_id = ? AND embed_model = ?", artifactID, textModel).Count(&n).Error; err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	return saveSuggestionTextEmbedding(artifactID, s, ctx)
 }
 
 func saveSuggestionTextEmbedding(artifactID uint, s ItemSuggestions, ctx context.Context) error {

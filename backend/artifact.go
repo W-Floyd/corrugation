@@ -448,6 +448,12 @@ type artifactEmbedding struct {
 // GetArtifactEmbeddings returns image embeddings for the given artifact map filtered
 // to the specified dimensions. dims=0 means no dimension filter (any stored dims).
 func GetArtifactEmbeddings(ctx context.Context, artifactRecordMap map[uint]*uint, dims uint) (e map[uint]*artifactEmbedding, partial bool, err error) {
+	_, user, _, err := UserFromContext(ctx)
+	if err != nil {
+		return
+	}
+	// Must match the model jobs embed with, or stored embeddings are never found.
+	_, imageModel, _, _ := effectiveInfinityConfig(user)
 
 	artifactIDs := make([]uint, 0, len(artifactRecordMap))
 	for id := range artifactRecordMap {
@@ -455,7 +461,7 @@ func GetArtifactEmbeddings(ctx context.Context, artifactRecordMap map[uint]*uint
 	}
 
 	loadEmbeddings := func(ids []uint) error {
-		q := gorm.G[Embedding](db).Where("artifact_id IN ? AND embed_model = ?", ids, infinityImageModel)
+		q := gorm.G[Embedding](db).Where("artifact_id IN ? AND embed_model = ?", ids, imageModel)
 		if dims > 0 {
 			q = q.Where("dimensions = ?", dims)
 		}
