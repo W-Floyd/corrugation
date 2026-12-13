@@ -270,7 +270,11 @@ export const useRecordsStore = defineStore("records", () => {
     searchtext.value = "";
   }
 
+  // Bumped by every search; a response whose seq is stale is dropped.
+  let searchSeq = 0;
+
   async function searchByImage(file: File): Promise<void> {
+    const seq = ++searchSeq;
     try {
       // Set a placeholder search term to trigger display of image search results
       searchtextpredebounce.value = "🔍";
@@ -282,6 +286,7 @@ export const useRecordsStore = defineStore("records", () => {
       apiSearchResultsPartial.value = false;
       apiSearchScores.value = {};
       const { results, partial } = await api.searchByImage(file);
+      if (seq !== searchSeq) return;
       apiSearchResults.value = results.map((r) => r.record);
       // Store image scores for display on cards
       for (const r of results) {
@@ -290,6 +295,7 @@ export const useRecordsStore = defineStore("records", () => {
       apiSearchResultsPartial.value = partial;
       searching.value = false;
     } catch (e) {
+      if (seq !== searchSeq) return;
       console.error("Image search failed:", e);
       searching.value = false;
       apiSearchResults.value = [];
@@ -352,6 +358,9 @@ export const useRecordsStore = defineStore("records", () => {
       searchTextSubstring,
     ],
     async ([text]) => {
+      // searchByImage sets the placeholder and runs its own query.
+      if (text === "🔍") return;
+      const seq = ++searchSeq;
       if (!text.trim()) {
         searching.value = false;
         apiSearchResults.value = [];
@@ -389,6 +398,7 @@ export const useRecordsStore = defineStore("records", () => {
             searchTextSubstring: searchTextSubstring.value,
             searchSuggested: searchSuggested.value,
           });
+          if (seq !== searchSeq) return;
           if (partial) {
             const scope: PartialScope = {
               scopeId,
@@ -420,10 +430,11 @@ export const useRecordsStore = defineStore("records", () => {
           apiSearchResults.value = [];
         }
       } catch (e) {
+        if (seq !== searchSeq) return;
         console.error("Search failed:", e);
         apiSearchResults.value = [];
       } finally {
-        searching.value = false;
+        if (seq === searchSeq) searching.value = false;
       }
     },
   );
