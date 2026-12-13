@@ -239,6 +239,14 @@ func ListEmbeddingJobs(ctx context.Context, input *struct {
 	return
 }
 
+// scopeJobOwner: no owner filter with auth off, matching GetRecords.
+func scopeJobOwner(q *gorm.DB, userID *uint) *gorm.DB {
+	if userID == nil {
+		return q
+	}
+	return q.Where("owner_id = ?", *userID)
+}
+
 var DeletePendingEmbeddingJobsOperation = huma.Operation{
 	Method:        http.MethodDelete,
 	Path:          "/api/embeddings/jobs",
@@ -249,8 +257,10 @@ func DeletePendingEmbeddingJobs(ctx context.Context, input *struct {
 	All    bool   `query:"all" required:"false"`
 	Status string `query:"status" required:"false" default:"pending"`
 }) (*struct{}, error) {
-	username := UsernameFromContext(ctx)
-	uc, _ := loadUser(username)
+	_, user, userID, err := UserFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	status := input.Status
 	if status == "" {
@@ -258,8 +268,8 @@ func DeletePendingEmbeddingJobs(ctx context.Context, input *struct {
 	}
 
 	q := db.Where("status = ?", status)
-	if !(input.All && uc.IsAdmin) {
-		q = q.Where("owner_id = ?", uc.ID)
+	if !(input.All && user != nil && user.IsAdmin) {
+		q = scopeJobOwner(q, userID)
 	}
 	return nil, q.Delete(&EmbeddingJob{}).Error
 }
@@ -273,12 +283,14 @@ var DeleteEmbeddingJobOperation = huma.Operation{
 func DeleteEmbeddingJob(ctx context.Context, input *struct {
 	ID uint `path:"id"`
 }) (*struct{}, error) {
-	username := UsernameFromContext(ctx)
-	uc, _ := loadUser(username)
+	_, user, userID, err := UserFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	q := db.Where("id = ? AND status = ?", input.ID, JobStatusPending)
-	if !uc.IsAdmin {
-		q = q.Where("owner_id = ?", uc.ID)
+	if !(user != nil && user.IsAdmin) {
+		q = scopeJobOwner(q, userID)
 	}
 
 	result := q.Delete(&EmbeddingJob{})

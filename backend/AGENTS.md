@@ -143,7 +143,7 @@ All database tables are managed via GORM models defined in the backend source fi
 
 ### Middleware
 - Guards `/api/*` paths (excludes `/api/auth/`)
-- Extracts token from: query param, Authorization header, or `auth_token` cookie
+- Extracts token from: Authorization header or `auth_token` cookie (`/ws` alone also accepts `?token=`)
 - Returns 401 Unauthorized on invalid tokens
 
 ### Anonymous Mode

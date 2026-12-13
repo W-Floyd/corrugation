@@ -72,6 +72,10 @@ func (i *infinityEmbeddingsRequest) GenerateEmbeddings() (e Embeddings, err erro
 		return
 	}
 
+	if len(infinityResponse.Data) == 0 {
+		err = errors.New("infinity returned no embeddings")
+		return
+	}
 	e = infinityResponse.Data[0].Embedding
 
 	return

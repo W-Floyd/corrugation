@@ -49,6 +49,11 @@ func GetRecord(ctx context.Context, input *struct {
 	conditional.Params
 	ID uint `path:"id" example:"1" doc:"ID to get"`
 }) (output *RecordOutput, err error) {
+	// GetRecords treats ID 0 as the top level, not a record.
+	if input.ID == 0 {
+		err = huma.Error404NotFound(errorRecordNotFound + " 0")
+		return
+	}
 	var records []Record
 	records, _, err = GetRecords(ctx, &input.ID, nil, nil, nil, []struct {
 		q string
@@ -143,7 +148,12 @@ var CreateRecordOperation = huma.Operation{
 
 func checkReferenceNumberAvailable(refNum string, ownerID *uint, excludeID *uint) error {
 	var existing Record
-	q := db.Where("reference_number = ?", refNum).Where("owner_id = ?", ownerID)
+	q := db.Where("reference_number = ?", refNum)
+	if ownerID == nil {
+		q = q.Where("owner_id IS NULL")
+	} else {
+		q = q.Where("owner_id = ?", *ownerID)
+	}
 	if excludeID != nil {
 		q = q.Where("id != ?", *excludeID)
 	}
@@ -169,7 +179,7 @@ func CreateRecord(ctx context.Context, input *struct {
 		}
 	}
 
-	record, err := input.Body.Convert()
+	record, err := input.Body.Convert(userID)
 	if err != nil {
 		return
 	}
@@ -213,6 +223,14 @@ func UpdateRecord(ctx context.Context, input *struct {
 	ID   uint `path:"id"`
 	Body RecordInput
 }) (output *RecordOutput, err error) {
+	username, user, userID, err := UserFromContext(ctx)
+	if err != nil {
+		return
+	}
+	if input.ID == 0 {
+		err = huma.Error404NotFound(errorRecordNotFound + " 0")
+		return
+	}
 	records, _, err := GetRecords(ctx, &input.ID, nil, nil, nil, []struct {
 		q string
 		h func(db gorm.PreloadBuilder) error
@@ -220,6 +238,10 @@ func UpdateRecord(ctx context.Context, input *struct {
 		{q: "Artifacts", h: func(db gorm.PreloadBuilder) error { db.Select("id", "record_id"); return nil }},
 	}, nil)
 	if err != nil {
+		return
+	}
+	if len(records) == 0 {
+		err = huma.Error404NotFound(errorRecordNotFound + " " + strconv.Itoa(int(input.ID)))
 		return
 	}
 
@@ -231,9 +253,14 @@ func UpdateRecord(ctx context.Context, input *struct {
 		}
 	}
 
-	updated, err := input.Body.Convert()
+	updated, err := input.Body.Convert(userID)
 	if err != nil {
 		return
+	}
+	if updated.ParentID != nil {
+		if err = checkNoCycle(r.ID, *updated.ParentID); err != nil {
+			return
+		}
 	}
 
 	if updated.Artifacts != nil {
@@ -252,10 +279,6 @@ func UpdateRecord(ctx context.Context, input *struct {
 		return
 	}
 
-	username, user, userID, err := UserFromContext(ctx)
-	if err != nil {
-		return
-	}
 	textModel, _, _, _ := effectiveInfinityConfig(user)
 	EnqueueEmbeddingJob(JobTypeRecord, r.ID, userID, username, textModel, "store", effectiveMaxEmbeddingDimensions(user))
 
@@ -272,6 +295,14 @@ func PatchRecord(ctx context.Context, input *struct {
 	ID   uint `path:"id"`
 	Body RecordInput
 }) (output *RecordOutput, err error) {
+	_, _, userID, err := UserFromContext(ctx)
+	if err != nil {
+		return
+	}
+	if input.ID == 0 {
+		err = huma.Error404NotFound(errorRecordNotFound + " 0")
+		return
+	}
 	records, _, err := GetRecords(ctx, &input.ID, nil, nil, nil, []struct {
 		q string
 		h func(db gorm.PreloadBuilder) error
@@ -312,7 +343,17 @@ func PatchRecord(ctx context.Context, input *struct {
 		updates["description"] = *input.Body.Description
 	}
 	if input.Body.ParentID != nil {
-		updates["parent_id"] = *input.Body.ParentID
+		if *input.Body.ParentID == 0 {
+			updates["parent_id"] = nil
+		} else {
+			if err = checkParentExists(*input.Body.ParentID, userID); err != nil {
+				return
+			}
+			if err = checkNoCycle(r.ID, *input.Body.ParentID); err != nil {
+				return
+			}
+			updates["parent_id"] = *input.Body.ParentID
+		}
 	}
 	if input.Body.ExcludeFromSuggestionSearch != nil {
 		updates["exclude_from_suggestion_search"] = *input.Body.ExcludeFromSuggestionSearch
@@ -323,7 +364,7 @@ func PatchRecord(ctx context.Context, input *struct {
 		var artifacts []*Artifact
 		for _, artifactID := range input.Body.Artifacts {
 			var foundArtifact Artifact
-			foundArtifact, err = GetArtifactFromDB(*artifactID)
+			foundArtifact, err = GetOwnedArtifactFromDB(userID, *artifactID)
 			if err != nil {
 				return
 			}
@@ -482,6 +523,26 @@ func DeleteRecord(ctx context.Context, input *struct {
 	}
 	_, err = q.Update(dbCtx, "parent_id", newParentID)
 	if err != nil {
+		return
+	}
+
+	aq := gorm.G[Artifact](db).Where("record_id = ?", input.ID)
+	if username != "" {
+		aq = aq.Where("owner_id = ?", user.ID)
+	}
+	owned, err := aq.Find(dbCtx)
+	if err != nil {
+		return
+	}
+	for _, a := range owned {
+		if err = DeleteArtifactFromDB(ctx, a.ID); err != nil {
+			return
+		}
+	}
+	if err = db.Unscoped().Where("record_id = ?", input.ID).Delete(&Embedding{}).Error; err != nil {
+		return
+	}
+	if err = db.Unscoped().Where("job_type = ? AND target_id = ? AND status IN ?", JobTypeRecord, input.ID, []string{JobStatusPending, JobStatusFailed}).Delete(&EmbeddingJob{}).Error; err != nil {
 		return
 	}
 

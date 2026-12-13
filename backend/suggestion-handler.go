@@ -30,7 +30,7 @@ func GetArtifactSuggestionHandler(ctx context.Context, input *struct {
 }) (output *struct{ Body ArtifactSuggestionBody }, err error) {
 	username, user, userID, _ := UserFromContext(ctx)
 	_, ollamaModel, currentPrompt, _, _ := effectiveOllamaConfig(user)
-	_, textModel, _, _ := effectiveInfinityConfig(user)
+	textModel, _, _, _ := effectiveInfinityConfig(user)
 	currentPromptHash := InputHash(currentPrompt)
 
 	s, err := GetArtifactSuggestion(input.ID, ollamaModel)

@@ -67,7 +67,7 @@ func GetArtifact(ctx context.Context, input *struct {
 		return
 	}
 
-	artifact, err := GetArtifactFromDB(input.ID)
+	artifact, err := GetOwnedArtifactFromDB(userID, input.ID)
 	if err != nil {
 		return
 	}
@@ -78,7 +78,7 @@ func GetArtifact(ctx context.Context, input *struct {
 	etag := fmt.Sprintf(`"%d"`, artifact.UpdatedAt.UnixMilli())
 
 	if input.HasConditionalParams() {
-		if err = input.PreconditionFailed(etag, artifact.UpdatedAt); err != nil {
+		if err = input.PreconditionFailed(strings.Trim(etag, `"`), artifact.UpdatedAt); err != nil {
 			return
 		}
 	}

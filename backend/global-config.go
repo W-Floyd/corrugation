@@ -39,7 +39,8 @@ func saveGlobalConfig(cfg GlobalConfig) error {
 
 // SetInitialInfinityConfig writes CLI/env-var values to GlobalConfig.
 // Non-empty values always overwrite the DB so the compose file wins on
-// every restart. docPrefix may legitimately be empty so it only seeds.
+// every restart. An empty CLI value is indistinguishable from unset, so it
+// leaves the stored value alone.
 func SetInitialInfinityConfig(text, image, queryPrefix, docPrefix string) error {
 	cfg, err := loadGlobalConfig()
 	if err != nil {
@@ -55,10 +56,7 @@ func SetInitialInfinityConfig(text, image, queryPrefix, docPrefix string) error 
 	set(&cfg.InfinityTextModel, text)
 	set(&cfg.InfinityImageModel, image)
 	set(&cfg.InfinityTextQueryPrefix, queryPrefix)
-	// docPrefix is legitimately empty; only seed when text model was just set.
-	if cfg.InfinityTextDocumentPrefix == "" && changed {
-		cfg.InfinityTextDocumentPrefix = docPrefix
-	}
+	set(&cfg.InfinityTextDocumentPrefix, docPrefix)
 	if changed {
 		return saveGlobalConfig(cfg)
 	}

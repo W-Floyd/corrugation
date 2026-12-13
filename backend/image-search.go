@@ -158,6 +158,7 @@ func GetRecordsWithImageSimilarity(ctx context.Context, imageData []byte) (resul
 		recordMap[r.ID] = &r
 	}
 
+	resultIdx := map[uint]int{}
 	for _, r := range recordEmbeddings {
 		var recordVec []float64
 		if cached, ok := embeddingsCache.Load(*r.EmbeddingHash); ok {
@@ -178,8 +179,16 @@ func GetRecordsWithImageSimilarity(ctx context.Context, imageData []byte) (resul
 		if score < minimumImageToImageSearchConfidence {
 			continue
 		}
+		// A record can match through several artifacts; keep its best score.
+		if i, ok := resultIdx[r.ID]; ok {
+			if score > *results[i].SearchConfidenceImage {
+				results[i].SearchConfidenceImage = &score
+			}
+			continue
+		}
 		record := *recordMap[r.ID]
 		record.SearchConfidenceImage = &score
+		resultIdx[r.ID] = len(results)
 		results = append(results, record)
 	}
 

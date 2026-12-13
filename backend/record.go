@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -44,7 +45,7 @@ type Record struct {
 	SearchConfidenceSuggestion *float64 `gorm:"-" json:",omitempty"`
 }
 
-func (i *RecordInput) Convert() (o Record, err error) {
+func (i *RecordInput) Convert(userID *uint) (o Record, err error) {
 	o.Quantity = i.Quantity
 	o.ReferenceNumber = i.ReferenceNumber
 	o.Title = i.Title
@@ -53,16 +54,9 @@ func (i *RecordInput) Convert() (o Record, err error) {
 		o.ExcludeFromSuggestionSearch = *i.ExcludeFromSuggestionSearch
 	}
 
-	if i.ParentID != nil {
-		var found []Record
-		found, err = gorm.G[Record](db).Where("id = ?", *i.ParentID).Find(dbCtx)
-		if err != nil {
-			return
-		} else if len(found) > 1 {
-			err = huma.Error500InternalServerError(errorMoreRecordsThanExpected)
-			return
-		} else if len(found) == 0 {
-			err = huma.Error404NotFound(errorRecordNotFound + " " + strconv.Itoa(int(*i.ParentID)))
+	// 0 means top level.
+	if i.ParentID != nil && *i.ParentID != 0 {
+		if err = checkParentExists(*i.ParentID, userID); err != nil {
 			return
 		}
 		o.ParentID = i.ParentID
@@ -70,7 +64,7 @@ func (i *RecordInput) Convert() (o Record, err error) {
 
 	for _, artifact := range i.Artifacts {
 		var foundArtifact Artifact
-		foundArtifact, err = GetArtifactFromDB(*artifact)
+		foundArtifact, err = GetOwnedArtifactFromDB(userID, *artifact)
 		if err != nil {
 			return
 		}
@@ -79,6 +73,42 @@ func (i *RecordInput) Convert() (o Record, err error) {
 
 	return
 
+}
+
+// checkParentExists 404s unless the record exists and, with auth on, belongs to userID.
+func checkParentExists(id uint, userID *uint) error {
+	q := gorm.G[Record](db).Where("id = ?", id)
+	if userID != nil {
+		q = q.Where("owner_id = ?", *userID)
+	}
+	found, err := q.Find(dbCtx)
+	if err != nil {
+		return err
+	} else if len(found) > 1 {
+		return huma.Error500InternalServerError(errorMoreRecordsThanExpected)
+	} else if len(found) == 0 {
+		return huma.Error404NotFound(errorRecordNotFound + " " + strconv.Itoa(int(id)))
+	}
+	return nil
+}
+
+// checkNoCycle rejects moving record id under newParentID when newParentID is id or a descendant of it.
+func checkNoCycle(id, newParentID uint) error {
+	cur := &newParentID
+	for depth := 0; cur != nil && depth <= maxSearchDepth; depth++ {
+		if *cur == id {
+			return huma.Error400BadRequest("cannot move a record under itself or its descendant")
+		}
+		var parent Record
+		if err := db.Select("id", "parent_id").Where("id = ?", *cur).First(&parent).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		cur = parent.ParentID
+	}
+	return nil
 }
 
 func (record *Record) PrettyString() (output string) {

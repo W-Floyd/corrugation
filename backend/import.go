@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+	"gorm.io/gorm"
 )
 
 type legacyMetadata struct {
@@ -122,20 +123,43 @@ func ImportFromReader(ctx context.Context, r io.Reader, reset bool, legacyImport
 		}
 	}
 
-	if reset {
-		tables := []string{"artifacts", "records", "embeddings"}
-		for _, table := range tables {
-			if e := db.Exec("DELETE FROM " + table).Error; e != nil {
-				err = e
-				return
-			}
-			db.Exec("DELETE FROM sqlite_sequence WHERE name = ?", table)
-		}
-	}
-
 	if store.Entities == nil {
 		err = huma.Error400BadRequest("store.json not found or empty")
 		return
+	}
+
+	// Resolved before the transaction: it must not wait on a second connection.
+	var importOwner *User
+	if legacyImportUser != "" {
+		if user, e := loadUser(legacyImportUser); e == nil {
+			importOwner = &user
+		}
+	}
+
+	// One transaction so a failed reset or import leaves existing data intact.
+	err = db.Transaction(func(tx *gorm.DB) error {
+		result = ImportResult{}
+		return importInto(tx, store, artifactData, reset, importOwner, &result)
+	})
+	if err != nil {
+		result = ImportResult{}
+		return
+	}
+
+	Broadcast()
+	return
+}
+
+func importInto(tx *gorm.DB, store legacyStore, artifactData map[int][]byte, reset bool, owner *User, result *ImportResult) error {
+	if reset {
+		for _, table := range []string{"artifacts", "records", "embeddings"} {
+			if e := tx.Exec("DELETE FROM " + table).Error; e != nil {
+				return e
+			}
+			if e := tx.Exec("DELETE FROM sqlite_sequence WHERE name = ?", table).Error; e != nil {
+				return e
+			}
+		}
 	}
 
 	// Import artifacts first (entities reference them by ID)
@@ -150,7 +174,11 @@ func ImportFromReader(ctx context.Context, r io.Reader, reset bool, legacyImport
 			OriginalFilename: &filename,
 		}
 		a.ID = uint(id)
-		if e := db.Create(&a).Error; e != nil {
+		// Artifact reads are owner-scoped with auth on.
+		if owner != nil {
+			a.OwnerID = &owner.ID
+		}
+		if e := tx.Create(&a).Error; e != nil {
 			// Skip if already exists
 			continue
 		}
@@ -202,27 +230,24 @@ func ImportFromReader(ctx context.Context, r io.Reader, reset bool, legacyImport
 		// Link artifacts
 		for _, aid := range le.Artifacts {
 			var a Artifact
-			if tx := db.First(&a, aid); tx.Error == nil {
+			if tx := tx.First(&a, aid); tx.Error == nil {
 				r.Artifacts = append(r.Artifacts, &a)
 			}
 		}
 
 		// Set Owner to legacy import user if specified
-		if legacyImportUser != "" {
-			if user, err := loadUser(legacyImportUser); err == nil {
-				r.OwnerID = &user.ID
-				r.Owner = &user
-			}
+		if owner != nil {
+			r.OwnerID = &owner.ID
+			r.Owner = owner
 		}
 
-		if e := db.Create(&r).Error; e != nil {
+		if e := tx.Create(&r).Error; e != nil {
 			continue
 		}
 		result.EntitiesImported++
 	}
 
-	Broadcast()
-	return
+	return nil
 }
 
 func strPtr(s string) *string {

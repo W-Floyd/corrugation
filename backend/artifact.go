@@ -63,6 +63,27 @@ func GetArtifactFromDB(ID uint) (artifact Artifact, err error) {
 	return
 }
 
+// GetOwnedArtifactFromDB is GetArtifactFromDB restricted to userID's rows; nil userID (auth off) is unrestricted.
+func GetOwnedArtifactFromDB(userID *uint, ID uint) (artifact Artifact, err error) {
+	q := gorm.G[Artifact](db).Where("id = ?", ID)
+	if userID != nil {
+		q = q.Where("owner_id = ?", *userID)
+	}
+	var artifacts []Artifact
+	artifacts, err = q.Preload("SmallPreview", nil).Preload("LargePreview", nil).Find(dbCtx)
+	if err != nil {
+		return
+	} else if len(artifacts) > 1 {
+		err = huma.Error500InternalServerError(errorMoreArtifactsThanExpected)
+		return
+	} else if len(artifacts) == 0 {
+		err = huma.Error404NotFound(errorArtifactNotFound)
+		return
+	}
+	artifact = artifacts[0]
+	return
+}
+
 func DeleteArtifactFromDB(ctx context.Context, ID uint) (err error) {
 	_, _, userID, err := UserFromContext(ctx)
 	if err != nil {
@@ -145,6 +166,22 @@ func DeleteArtifactFromDB(ctx context.Context, ID uint) (err error) {
 
 	if delErr := deleteScannedCodesForArtifact(ID); delErr != nil {
 		Log.Warnw("failed to delete scanned codes for artifact", "artifactID", ID, "error", delErr)
+	}
+
+	// Running jobs are left to finish; they find the artifact gone.
+	cleanups := []struct {
+		model any
+		where string
+	}{
+		{&Embedding{}, "artifact_id = ?"},
+		{&ArtifactSuggestion{}, "artifact_id = ?"},
+		{&EmbeddingJob{}, "job_type = '" + JobTypeArtifact + "' AND target_id = ? AND status IN ('" + JobStatusPending + "','" + JobStatusFailed + "')"},
+		{&SuggestionJob{}, "artifact_id = ? AND status IN ('" + JobStatusPending + "','" + JobStatusFailed + "')"},
+	}
+	for _, c := range cleanups {
+		if delErr := db.Unscoped().Where(c.where, ID).Delete(c.model).Error; delErr != nil {
+			Log.Warnw("failed to clean up artifact dependents", "artifactID", ID, "error", delErr)
+		}
 	}
 
 	return
