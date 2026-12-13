@@ -1,6 +1,8 @@
 package backend
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -216,6 +218,54 @@ func TestCfgUsernameFromRequest(t *testing.T) {
 			}
 			if got := usernameFromRequest(r); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Every successful record mutation must tell other open clients to reload;
+// otherwise a record added on one device never appears on another.
+func TestCfgWSRecordMutationsNotify(t *testing.T) {
+	api := newTestAPI(t)
+	srv := cfgWSServer(t)
+	client := cfgDial(t, srv, "", nil)
+
+	var id int
+	tests := []struct {
+		name   string
+		do     func() int
+		notify bool
+	}{
+		{"create", func() int {
+			resp := api.Post("/api/record", map[string]any{"Title": "from phone"})
+			var r Record
+			json.Unmarshal(resp.Body.Bytes(), &r)
+			id = int(r.ID)
+			return resp.Code
+		}, true},
+		{"replace", func() int { return api.Put(fmt.Sprintf("/api/record/%d", id), map[string]any{"Title": "renamed"}).Code }, true},
+		{"patch", func() int { return api.Patch(fmt.Sprintf("/api/record/%d", id), map[string]any{"Quantity": 2}).Code }, true},
+		{"failed patch", func() int { return api.Patch("/api/record/99999", map[string]any{"Quantity": 2}).Code }, false},
+		{"delete", func() int { return api.Delete(fmt.Sprintf("/api/record/%d", id)).Code }, true},
+		{"reset", func() int { return api.Post("/api/reset").Code }, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			code := tc.do()
+			if ok := code < 300; ok != tc.notify {
+				t.Fatalf("status %d", code)
+			}
+			// Other messages (e.g. embedding_server_offline) may interleave.
+			updated := false
+			for {
+				got, ok := cfgRecv(client, 300*time.Millisecond)
+				if !ok {
+					break
+				}
+				updated = updated || got == "update"
+			}
+			if updated != tc.notify {
+				t.Errorf("update sent = %v, want %v", updated, tc.notify)
 			}
 		})
 	}

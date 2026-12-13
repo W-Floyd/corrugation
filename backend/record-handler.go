@@ -208,6 +208,7 @@ func CreateRecord(ctx context.Context, input *struct {
 	textModel, _, _, _ := effectiveInfinityConfig(user)
 	EnqueueEmbeddingJob(JobTypeRecord, record.ID, userID, username, textModel, "store", effectiveMaxEmbeddingDimensions(user))
 	err = nil
+	broadcastRecordChange(ctx)
 	output = &RecordOutput{
 		Body: record,
 	}
@@ -282,6 +283,7 @@ func UpdateRecord(ctx context.Context, input *struct {
 	textModel, _, _, _ := effectiveInfinityConfig(user)
 	EnqueueEmbeddingJob(JobTypeRecord, r.ID, userID, username, textModel, "store", effectiveMaxEmbeddingDimensions(user))
 
+	broadcastRecordChange(ctx)
 	output = &RecordOutput{Body: r}
 	return
 }
@@ -418,6 +420,7 @@ func PatchRecord(ctx context.Context, input *struct {
 		EnqueueEmbeddingJob(JobTypeRecord, r.ID, userID, username, textModel, "store", effectiveMaxEmbeddingDimensions(user))
 	}
 
+	broadcastRecordChange(ctx)
 	output = &RecordOutput{Body: r}
 	return
 }
@@ -553,9 +556,16 @@ func DeleteRecord(ctx context.Context, input *struct {
 	}
 	if tx.RowsAffected == 0 {
 		err = huma.Error404NotFound(errorRecordNotFound + " " + strconv.Itoa(int(input.ID)))
+		return
 	}
+	broadcastRecordChange(ctx)
 	output = &EmptyOutput{}
 	return
+}
+
+// broadcastRecordChange tells the caller's other open clients to reload.
+func broadcastRecordChange(ctx context.Context) {
+	BroadcastToUser(UsernameFromContext(ctx), "update")
 }
 
 var ResetStoreOperation = huma.Operation{
@@ -587,6 +597,7 @@ func ResetStore(ctx context.Context, _ *struct{}) (output *EmptyOutput, err erro
 		return
 	}
 
+	broadcastRecordChange(ctx)
 	output = &EmptyOutput{}
 	return
 }
