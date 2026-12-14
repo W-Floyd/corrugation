@@ -41,7 +41,7 @@ type infinityEmbeddingsReponse struct {
 
 type Embeddings []float64
 
-var embeddingsCache sync.Map // hash string → Embeddings
+var embeddingsCache sync.Map // embeddingCacheKey → Embeddings
 
 func (i *infinityEmbeddingsRequest) GenerateEmbeddings() (e Embeddings, err error) {
 
@@ -211,7 +211,6 @@ func (e *Embeddings) MarshalEmbeddings(input string) (hash string, data []byte, 
 	}
 
 	hash = InputHash(input)
-	embeddingsCache.LoadOrStore(hash, *e)
 	return
 }
 

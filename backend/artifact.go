@@ -461,28 +461,22 @@ func GetArtifactEmbeddings(ctx context.Context, artifactRecordMap map[uint]*uint
 	}
 
 	loadEmbeddings := func(ids []uint) error {
-		q := gorm.G[Embedding](db).Where("artifact_id IN ? AND embed_model = ?", ids, imageModel)
+		q := db.Select(embeddingMetaColumns).Where("artifact_id IN ? AND embed_model = ?", ids, imageModel)
 		if dims > 0 {
 			q = q.Where("dimensions = ?", dims)
 		}
-		embeddings, fetchErr := q.Find(dbCtx)
-		if fetchErr != nil {
+		var embeddings []Embedding
+		if fetchErr := q.Find(&embeddings).Error; fetchErr != nil {
 			return fetchErr
 		}
+		vecs, vecErr := vectorsByRowID(embeddings)
+		if vecErr != nil {
+			return vecErr
+		}
 		for _, emb := range embeddings {
-			if emb.ArtifactID == nil || e[*emb.ArtifactID] != nil {
+			vec, ok := vecs[emb.ID]
+			if emb.ArtifactID == nil || e[*emb.ArtifactID] != nil || !ok {
 				continue
-			}
-			var vec []float64
-			if cached, ok := embeddingsCache.Load(emb.Hash); ok {
-				vec = cached.(Embeddings)
-			} else {
-				parsed, parseErr := UnmarshalEmbeddings(emb.Data)
-				if parseErr != nil {
-					continue
-				}
-				vec = parsed
-				embeddingsCache.Store(emb.Hash, Embeddings(vec))
 			}
 			e[*emb.ArtifactID] = &artifactEmbedding{
 				embedding: vec,
@@ -513,7 +507,7 @@ func GetArtifactEmbeddings(ctx context.Context, artifactRecordMap map[uint]*uint
 }
 
 // generateMissingArtifactEmbeddings enqueues embedding jobs for artifact IDs not in embeddedIDs.
-// Returns the IDs that were enqueued.
+// Returns the IDs that now have a pending job.
 func generateMissingArtifactEmbeddings(ctx context.Context, artifactIDs []uint, embeddedIDs map[uint]bool, source string) (enqueued []uint, err error) {
 	username, user, userID, err := UserFromContext(ctx)
 	if err != nil {
@@ -522,8 +516,7 @@ func generateMissingArtifactEmbeddings(ctx context.Context, artifactIDs []uint, 
 	_, imageModel, _, _ := effectiveInfinityConfig(user)
 	maxDims := effectiveMaxEmbeddingDimensions(user)
 	for _, id := range artifactIDs {
-		if !embeddedIDs[id] {
-			EnqueueEmbeddingJob(JobTypeArtifact, id, userID, username, imageModel, source, maxDims)
+		if !embeddedIDs[id] && EnqueueEmbeddingJob(JobTypeArtifact, id, userID, username, imageModel, source, maxDims) {
 			enqueued = append(enqueued, id)
 		}
 	}

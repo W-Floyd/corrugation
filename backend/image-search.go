@@ -112,14 +112,14 @@ func GetRecordsWithImageSimilarity(ctx context.Context, imageData []byte) (resul
 	// Get record image embeddings from database, scoped by user
 	var recordEmbeddings []struct {
 		Record        `gorm:"embedded"`
-		EmbeddingData *[]byte `gorm:"column:embedding_data"`
-		EmbeddingHash *string `gorm:"column:embedding_hash"`
+		EmbeddingID   uint   `gorm:"column:embedding_id"`
+		EmbeddingHash string `gorm:"column:embedding_hash"`
 	}
 
 	_, imageModel, _, _ := effectiveInfinityConfig(user)
 
 	q := db.Table("embeddings").
-		Select("records.*, embeddings.data as embedding_data, embeddings.hash as embedding_hash").
+		Select("records.*, embeddings.id as embedding_id, embeddings.hash as embedding_hash").
 		Joins("JOIN artifacts ON artifacts.id = embeddings.artifact_id").
 		Joins("JOIN records ON records.id = artifacts.record_id").
 		Where("embeddings.embed_model = ? AND embeddings.dimensions = ?", imageModel, len(imageEmbeddings))
@@ -158,17 +158,22 @@ func GetRecordsWithImageSimilarity(ctx context.Context, imageData []byte) (resul
 		recordMap[r.ID] = &r
 	}
 
+	rows := make([]Embedding, len(recordEmbeddings))
+	for i, r := range recordEmbeddings {
+		rows[i] = Embedding{EmbedModel: imageModel, Dimensions: uint(len(imageEmbeddings)), Hash: r.EmbeddingHash}
+		rows[i].ID = r.EmbeddingID
+	}
+	vecs, err := vectorsByRowID(rows)
+	if err != nil {
+		Log.Error(err)
+		return
+	}
+
 	resultIdx := map[uint]int{}
 	for _, r := range recordEmbeddings {
-		var recordVec []float64
-		if cached, ok := embeddingsCache.Load(*r.EmbeddingHash); ok {
-			recordVec = cached.(Embeddings)
-		} else {
-			if recordVec, err = UnmarshalEmbeddings(*r.EmbeddingData); err != nil {
-				Log.Error(err)
-				return
-			}
-			embeddingsCache.Store(*r.EmbeddingHash, Embeddings(recordVec))
+		recordVec, ok := vecs[r.EmbeddingID]
+		if !ok {
+			continue
 		}
 		var score float64
 		score, err = compareEmbeddings(recordVec, imageEmbeddings)

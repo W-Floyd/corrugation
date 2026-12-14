@@ -117,7 +117,7 @@ func SearchBySuggestion(ctx context.Context, search string, artifactRecordMap ma
 		return
 	}
 
-	q := db.Where("artifact_id IN ? AND embed_model = ?", artifactIDs, textModel).
+	q := db.Select(embeddingMetaColumns).Where("artifact_id IN ? AND embed_model = ?", artifactIDs, textModel).
 		Where("artifact_id NOT IN (SELECT a.id FROM artifacts a JOIN records r ON r.id = a.record_id WHERE r.exclude_from_suggestion_search = 1)")
 	dims := uint(len(searchEmbeddings))
 	if dims > 0 {
@@ -128,6 +128,10 @@ func SearchBySuggestion(ctx context.Context, search string, artifactRecordMap ma
 	}
 	var embeddings []Embedding
 	if err = q.Find(&embeddings).Error; err != nil {
+		return
+	}
+	vecs, err := vectorsByRowID(embeddings)
+	if err != nil {
 		return
 	}
 
@@ -142,16 +146,9 @@ func SearchBySuggestion(ctx context.Context, search string, artifactRecordMap ma
 			continue
 		}
 
-		var vec Embeddings
-		if cached, ok := embeddingsCache.Load(emb.Hash); ok {
-			vec = cached.(Embeddings)
-		} else {
-			vec, err = UnmarshalEmbeddings(emb.Data)
-			if err != nil {
-				err = nil
-				continue
-			}
-			embeddingsCache.Store(emb.Hash, vec)
+		vec, ok := vecs[emb.ID]
+		if !ok {
+			continue
 		}
 
 		score, cmpErr := compareEmbeddings(vec, searchEmbeddings)

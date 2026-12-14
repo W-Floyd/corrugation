@@ -57,3 +57,52 @@ func saveEmbedding(recordID *uint, artifactID *uint, e Embeddings, model string,
 	}
 	return gorm.G[Embedding](db).Create(dbCtx, &entry)
 }
+
+// embeddingCacheKey includes model and dims: the hash covers only the input text,
+// which is embedded once per model and dimension setting.
+type embeddingCacheKey struct {
+	model string
+	dims  uint
+	hash  string
+}
+
+func cacheKeyOf(e Embedding) embeddingCacheKey {
+	return embeddingCacheKey{e.EmbedModel, e.Dimensions, e.Hash}
+}
+
+// embeddingMetaColumns selects everything but data, so scans skip the blobs; vectorsByRowID reads them on cache misses.
+var embeddingMetaColumns = []string{"id", "record_id", "artifact_id", "embed_model", "dimensions", "hash"}
+
+// stays well under SQLite's bound-parameter limit
+const embeddingBlobBatch = 500
+
+// vectorsByRowID returns decoded vectors keyed by embedding row ID for rows that need only
+// ID and cache-key columns, reading data only for cache misses. Unparseable rows are skipped.
+func vectorsByRowID(rows []Embedding) (map[uint]Embeddings, error) {
+	vecs := make(map[uint]Embeddings, len(rows))
+	var miss []uint
+	for _, r := range rows {
+		if v, ok := embeddingsCache.Load(cacheKeyOf(r)); ok {
+			vecs[r.ID] = v.(Embeddings)
+		} else {
+			miss = append(miss, r.ID)
+		}
+	}
+	for start := 0; start < len(miss); start += embeddingBlobBatch {
+		var blobs []Embedding
+		batch := miss[start:min(start+embeddingBlobBatch, len(miss))]
+		if err := db.Select("id", "embed_model", "dimensions", "hash", "data").Where("id IN ?", batch).Find(&blobs).Error; err != nil {
+			return nil, err
+		}
+		for _, b := range blobs {
+			v, err := UnmarshalEmbeddings(b.Data)
+			if err != nil {
+				Log.Warnw("skipping unparseable embedding", "id", b.ID, "error", err)
+				continue
+			}
+			embeddingsCache.Store(cacheKeyOf(b), v)
+			vecs[b.ID] = v
+		}
+	}
+	return vecs, nil
+}

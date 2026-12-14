@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -155,7 +156,6 @@ func TestSrchMarshalRoundTrip(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			resetDB(t) // also clears embeddingsCache
 			hash, data, err := tc.vec.MarshalEmbeddings("in-" + tc.name)
 			if err != nil {
 				t.Fatal(err)
@@ -165,9 +165,6 @@ func TestSrchMarshalRoundTrip(t *testing.T) {
 			}
 			if hash != InputHash("in-"+tc.name) {
 				t.Fatal("hash is not InputHash(input)")
-			}
-			if cached, ok := embeddingsCache.Load(hash); !ok || !slices.Equal(cached.(Embeddings), tc.vec) {
-				t.Fatal("Marshal must prime embeddingsCache under the hash")
 			}
 			got, err := UnmarshalEmbeddings(data)
 			if err != nil {
@@ -316,6 +313,40 @@ func TestSrchSaveEmbedding(t *testing.T) {
 	}
 }
 
+// The cache must not hand one model's (or dims') vector to another for the same input text.
+func TestSrchVectorsByRowID(t *testing.T) {
+	resetDB(t)
+	rec := uint(1)
+	saves := []struct {
+		model string
+		vec   Embeddings
+	}{
+		{"m", Embeddings{1, 0}},
+		{"m2", Embeddings{0, 1}},
+		{"m", Embeddings{0, 0, 1}},
+	}
+	for _, s := range saves {
+		if err := saveEmbedding(&rec, nil, s.vec, s.model, "same text"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var rows []Embedding
+	if err := db.Select(embeddingMetaColumns).Order("id").Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, pass := range []string{"cold cache", "warm cache"} {
+		vecs, err := vectorsByRowID(rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, s := range saves {
+			if got := vecs[rows[i].ID]; !slices.Equal(got, s.vec) {
+				t.Fatalf("%s: %s/%d dims got %v, want %v", pass, s.model, len(s.vec), got, s.vec)
+			}
+		}
+	}
+}
+
 func TestSrchEnqueueEmbeddingJob(t *testing.T) {
 	d256, d8 := uint(256), uint(8)
 	tests := []struct {
@@ -327,18 +358,22 @@ func TestSrchEnqueueEmbeddingJob(t *testing.T) {
 		dims      *uint
 		wantTotal int
 		wantNew   bool
+		source    string // default "store"
 	}{
-		{"first job", nil, JobTypeRecord, 1, "m", nil, 1, true},
-		{"duplicate pending", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m"}}, JobTypeRecord, 1, "m", nil, 1, false},
-		{"duplicate processing", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m", Status: JobStatusProcessing}}, JobTypeRecord, 1, "m", nil, 1, false},
-		{"previous job done", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m", Status: JobStatusDone}}, JobTypeRecord, 1, "m", nil, 2, true},
-		{"other target", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m"}}, JobTypeRecord, 2, "m", nil, 2, true},
-		{"other type", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m"}}, JobTypeArtifact, 1, "m", nil, 2, true},
-		{"other model", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m"}}, JobTypeRecord, 1, "m2", nil, 2, true},
-		{"dims vs unset", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m"}}, JobTypeRecord, 1, "m", &d256, 2, true},
-		{"unset vs dims", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m", Dimensions: &d256}}, JobTypeRecord, 1, "m", nil, 2, true},
-		{"same dims", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m", Dimensions: &d256}}, JobTypeRecord, 1, "m", &d256, 1, false},
-		{"different dims", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m", Dimensions: &d256}}, JobTypeRecord, 1, "m", &d8, 2, true},
+		{"first job", nil, JobTypeRecord, 1, "m", nil, 1, true, ""},
+		{"duplicate pending", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m"}}, JobTypeRecord, 1, "m", nil, 1, false, ""},
+		{"duplicate processing", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m", Status: JobStatusProcessing}}, JobTypeRecord, 1, "m", nil, 1, false, ""},
+		{"previous job done", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m", Status: JobStatusDone}}, JobTypeRecord, 1, "m", nil, 2, true, ""},
+		{"other target", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m"}}, JobTypeRecord, 2, "m", nil, 2, true, ""},
+		{"other type", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m"}}, JobTypeArtifact, 1, "m", nil, 2, true, ""},
+		{"other model", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m"}}, JobTypeRecord, 1, "m2", nil, 2, true, ""},
+		{"dims vs unset", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m"}}, JobTypeRecord, 1, "m", &d256, 2, true, ""},
+		{"unset vs dims", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m", Dimensions: &d256}}, JobTypeRecord, 1, "m", nil, 2, true, ""},
+		{"same dims", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m", Dimensions: &d256}}, JobTypeRecord, 1, "m", &d256, 1, false, ""},
+		{"different dims", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m", Dimensions: &d256}}, JobTypeRecord, 1, "m", &d8, 2, true, ""},
+		{"search after failure", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m", Status: JobStatusFailed, RetryCount: maxEmbeddingRetries}}, JobTypeRecord, 1, "m", nil, 1, false, "search"},
+		{"edit after failure", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m", Status: JobStatusFailed, RetryCount: maxEmbeddingRetries}}, JobTypeRecord, 1, "m", nil, 2, true, "store"},
+		{"search after other model failed", []EmbeddingJob{{JobType: JobTypeRecord, TargetID: 1, EmbedModel: "m", Status: JobStatusFailed}}, JobTypeRecord, 1, "m2", nil, 2, true, "search"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -346,17 +381,23 @@ func TestSrchEnqueueEmbeddingJob(t *testing.T) {
 			for _, j := range tc.pre {
 				srchJob(t, j)
 			}
-			EnqueueEmbeddingJob(tc.typ, tc.target, nil, "alice", tc.model, "store", tc.dims)
+			source := cmp.Or(tc.source, "store")
+			pending := EnqueueEmbeddingJob(tc.typ, tc.target, nil, "alice", tc.model, source, tc.dims)
 
 			var jobs []EmbeddingJob
 			db.Order("id").Find(&jobs)
 			if len(jobs) != tc.wantTotal {
 				t.Fatalf("%d jobs, want %d", len(jobs), tc.wantTotal)
 			}
+			// a matching non-failed job means one is pending even when none was created
+			wantPending := tc.wantNew || slices.ContainsFunc(tc.pre, func(j EmbeddingJob) bool { return j.Status != JobStatusFailed })
+			if pending != wantPending {
+				t.Fatalf("pending = %v, want %v", pending, wantPending)
+			}
 			queued := len(embeddingJobQueue)
 			if tc.wantNew {
 				last := jobs[len(jobs)-1]
-				if last.Status != JobStatusPending || last.Username != "alice" || last.Source != "store" || last.RetryCount != 0 ||
+				if last.Status != JobStatusPending || last.Username != "alice" || last.Source != source || last.RetryCount != 0 ||
 					last.JobType != tc.typ || last.TargetID != tc.target || last.EmbedModel != tc.model {
 					t.Fatalf("new job %+v", last)
 				}

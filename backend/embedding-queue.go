@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // closed once the Infinity health check succeeds; workers block until then
@@ -102,25 +104,34 @@ var embeddingSearchJobQueue = make(chan uint, 4096)
 // activeEmbeddingJobs tracks job IDs currently being executed by a worker goroutine.
 var activeEmbeddingJobs sync.Map // uint → struct{}
 
-// EnqueueEmbeddingJob creates a job if no pending/processing job exists for the same target+model+dims.
+// EnqueueEmbeddingJob creates a job if no pending/processing job exists for the same target+model+dims,
+// and reports whether one is now pending.
 // the worker fast-path handles the case where the embedding already exists.
-func EnqueueEmbeddingJob(jobType string, targetID uint, ownerID *uint, username, embedModel, source string, maxDims *uint) {
+func EnqueueEmbeddingJob(jobType string, targetID uint, ownerID *uint, username, embedModel, source string, maxDims *uint) (pending bool) {
 	if db == nil {
-		return
+		return false
 	}
 
-	var count int64
-	q := db.Model(&EmbeddingJob{}).
-		Where("job_type = ? AND target_id = ? AND embed_model = ? AND status IN ?",
-			jobType, targetID, embedModel, []string{JobStatusPending, JobStatusProcessing})
-	if maxDims != nil {
-		q = q.Where("dimensions = ?", *maxDims)
-	} else {
-		q = q.Where("dimensions IS NULL")
+	scoped := func() *gorm.DB {
+		q := db.Model(&EmbeddingJob{}).
+			Where("job_type = ? AND target_id = ? AND embed_model = ?", jobType, targetID, embedModel)
+		if maxDims != nil {
+			return q.Where("dimensions = ?", *maxDims)
+		}
+		return q.Where("dimensions IS NULL")
 	}
-	q.Count(&count)
+	var count int64
+	scoped().Where("status IN ?", []string{JobStatusPending, JobStatusProcessing}).Count(&count)
 	if count > 0 {
-		return
+		return true
+	}
+	// Search re-runs constantly; a failed job is retried by retryFailedJobs or given up on,
+	// so re-queuing it per search only repeats the failure. Edits and backfills still re-queue.
+	if source == "search" {
+		scoped().Where("status = ?", JobStatusFailed).Count(&count)
+		if count > 0 {
+			return false
+		}
 	}
 
 	job := EmbeddingJob{
@@ -135,7 +146,7 @@ func EnqueueEmbeddingJob(jobType string, targetID uint, ownerID *uint, username,
 	}
 	if err := db.Create(&job).Error; err != nil {
 		Log.Errorw("failed to enqueue embedding job", "error", err)
-		return
+		return false
 	}
 	if !isInfinityReady() {
 		BroadcastToUser(username, "embedding_server_offline")
@@ -146,6 +157,7 @@ func EnqueueEmbeddingJob(jobType string, targetID uint, ownerID *uint, username,
 	default:
 		Log.Warnw("embedding job queue full; job saved to DB for recovery", "jobID", job.ID)
 	}
+	return true
 }
 
 // StartEmbeddingWorkers recovers pending DB jobs and starts worker goroutines.

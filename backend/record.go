@@ -132,7 +132,7 @@ func GetRecordEmbeddings(ctx context.Context, scopedIDs []uint, dims uint) (e ma
 		return map[uint][]float64{}, false, nil
 	}
 
-	q := db.Where("record_id IN ? AND embed_model = ?", scopedIDs, textModel)
+	q := db.Select(embeddingMetaColumns).Where("record_id IN ? AND embed_model = ?", scopedIDs, textModel)
 	if dims > 0 {
 		q = q.Where("dimensions = ?", dims)
 	}
@@ -140,25 +140,18 @@ func GetRecordEmbeddings(ctx context.Context, scopedIDs []uint, dims uint) (e ma
 	if err = q.Find(&embeddings).Error; err != nil {
 		return
 	}
+	vecs, err := vectorsByRowID(embeddings)
+	if err != nil {
+		return
+	}
 
 	e = map[uint][]float64{}
 	embeddedIDs := make(map[uint]bool, len(embeddings))
 
 	for _, emb := range embeddings {
-		if emb.RecordID == nil {
+		vec, ok := vecs[emb.ID]
+		if emb.RecordID == nil || !ok {
 			continue
-		}
-		var vec []float64
-		if cached, ok := embeddingsCache.Load(emb.Hash); ok {
-			vec = cached.(Embeddings)
-		} else {
-			parsed, parseErr := UnmarshalEmbeddings(emb.Data)
-			if parseErr != nil {
-				err = parseErr
-				return
-			}
-			vec = parsed
-			embeddingsCache.Store(emb.Hash, Embeddings(vec))
 		}
 		e[*emb.RecordID] = vec
 		embeddedIDs[*emb.RecordID] = true
@@ -181,7 +174,7 @@ func GetRecordEmbeddings(ctx context.Context, scopedIDs []uint, dims uint) (e ma
 }
 
 // generateMissingRecordEmbeddings enqueues embedding jobs for record IDs not in embeddedIDs.
-// Returns the IDs that were enqueued.
+// Returns the IDs that now have a pending job.
 func generateMissingRecordEmbeddings(ctx context.Context, recordIDs []uint, embeddedIDs map[uint]bool, source string) (enqueued []uint, err error) {
 	username, user, userID, err := UserFromContext(ctx)
 	if err != nil {
@@ -208,8 +201,9 @@ func generateMissingRecordEmbeddings(ctx context.Context, recordIDs []uint, embe
 		if recordEmbeddingText(r) == "" {
 			continue
 		}
-		EnqueueEmbeddingJob(JobTypeRecord, r.ID, userID, username, textModel, source, maxDims)
-		enqueued = append(enqueued, r.ID)
+		if EnqueueEmbeddingJob(JobTypeRecord, r.ID, userID, username, textModel, source, maxDims) {
+			enqueued = append(enqueued, r.ID)
+		}
 	}
 	Log.Infow("generateMissingRecordEmbeddings", "source", source, "username", username, "total", len(recordIDs), "enqueued", len(enqueued))
 	return
