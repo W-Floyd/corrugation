@@ -1,0 +1,11 @@
+# Passes over what signed-in corrugation users do, so their volume (image loads, searches) is not banned.
+# corrugation marks each answer to a request with a verified JWT with X-Corrugation-Auth, an answer header a
+# client cannot set; Caddy logs answer headers, and crowdsecurity/caddy-logs puts them here.
+# Install on the CrowdSec host: copy to /etc/crowdsec/parsers/s02-enrich/ and reload CrowdSec.
+name: local/corrugation-signed-in
+description: "Ignore requests from signed-in corrugation users"
+filter: "evt.Meta.log_type == 'http_access-log' && evt.Unmarshaled.caddy != nil"
+whitelist:
+  reason: "signed-in corrugation user"
+  expression:
+    - "get(evt.Unmarshaled.caddy.resp_headers, 'X-Corrugation-Auth') != nil"

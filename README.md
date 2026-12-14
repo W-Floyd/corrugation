@@ -15,3 +15,7 @@ The text and image embedding models (and their associated prefixes) can be confi
 3. **CLI flags** — `--infinity-text-model`, `--infinity-image-model`, `--infinity-text-query-prefix`, `--infinity-text-document-prefix`. Used to seed the global config on first run (when the database fields are empty). Once the global config has been set — either by the seed or by an admin via the UI — CLI flags have no effect on the resolved model.
 
 In short: **per-user > global config > CLI seed**.
+
+## CrowdSec
+
+Every answer to a request with a verified OIDC token carries `X-Corrugation-Auth: 1`, which a client cannot set. With Caddy in front, copy `deploy/crowdsec/corrugation-signed-in.yaml` to `/etc/crowdsec/parsers/s02-enrich/` on the CrowdSec host and reload it, so signed-in users are not banned for their volume. Existing bans stay: lift them with `cscli decisions delete --ip …`. Local-username logins are never marked.

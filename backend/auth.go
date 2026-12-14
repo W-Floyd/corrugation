@@ -186,6 +186,11 @@ type cachedToken struct {
 // nil when auth is disabled (all connections are anonymous).
 var ValidateToken func(token string) (username string, err error)
 
+// SignedInHeader marks every answer to a request with a verified JWT, so a log-reading blocker in front
+// (CrowdSec reading the proxy's log) can pass over signed-in users. An answer header, so a client cannot
+// claim it; the local-username fallback accepts any string, so it never earns the mark.
+const SignedInHeader = "X-Corrugation-Auth"
+
 // NewAuthMiddleware guards all /api/ paths (except /api/auth/) with OIDC JWT validation.
 func NewAuthMiddleware(api huma.API, issuer, jwksURL string, insecureSkipVerify bool) func(huma.Context, func(huma.Context)) {
 	keySet := newJWKSet(jwksURL, insecureSkipVerify)
@@ -250,6 +255,7 @@ func NewAuthMiddleware(api huma.API, issuer, jwksURL string, insecureSkipVerify 
 			huma.WriteErr(api, ctx, http.StatusUnauthorized, "Unauthorized")
 			return
 		}
+		ctx.SetHeader(SignedInHeader, "1")
 		ctx = huma.WithValue(ctx, usernameContextKey, usernameStr)
 		next(ctx)
 	}

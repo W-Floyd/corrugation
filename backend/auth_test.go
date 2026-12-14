@@ -141,6 +141,14 @@ func TestCfgAuthMiddleware(t *testing.T) {
 			if resp.Code != tc.want {
 				t.Fatalf("code = %d, want %d: %s", resp.Code, tc.want, resp.Body.String())
 			}
+			// Only a verified JWT (every signed token here is alice's) earns the mark: not a 401, an open path, or the local fallback.
+			wantMark := ""
+			if tc.want == 200 && tc.wantQuery == "alice" {
+				wantMark = "1"
+			}
+			if got := resp.Header().Get(SignedInHeader); got != wantMark {
+				t.Fatalf("%s = %q, want %q", SignedInHeader, got, wantMark)
+			}
 			if tc.want == 200 && tc.wantQuery != "" {
 				var me MeResponse
 				if err := json.Unmarshal(resp.Body.Bytes(), &me); err != nil {
