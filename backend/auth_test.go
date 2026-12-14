@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/humatest"
 	"github.com/lestrrat-go/jwx/v2/jwa"
 	"github.com/lestrrat-go/jwx/v2/jwk"
@@ -128,6 +129,7 @@ func TestCfgAuthMiddleware(t *testing.T) {
 		{"local fallback: plain username", "/api/me", []string{cfgBearer("bob")}, true, 200, "bob"},
 		{"local on: missing token still 401", "/api/me", nil, true, 401, ""},
 		{"local on: valid JWT still wins", "/api/me", []string{cfgBearer(valid)}, true, 200, "alice"},
+		{"local on: unknown API key is not a username", "/api/me", []string{cfgBearer(apiKeyPrefix + "nope")}, true, 401, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -510,4 +512,115 @@ func TestCfgCrossUserReferences(t *testing.T) {
 			t.Fatalf("status %d", resp.Code)
 		}
 	})
+}
+
+func TestCfgAPIKeys(t *testing.T) {
+	env := cfgNewAuthAPI(t)
+	alice, bob := cfgBearer(env.token(t, "alice")), cfgBearer(env.token(t, "bob"))
+	env.api.Get("/api/me", bob) // creates bob's user row
+
+	create := func(auth string, readOnly bool) CreatedAPIKey {
+		t.Helper()
+		resp := env.api.Post("/api/apikeys", auth, map[string]any{"name": "cli", "readOnly": readOnly})
+		if resp.Code != http.StatusCreated {
+			t.Fatalf("create: %d %s", resp.Code, resp.Body.String())
+		}
+		var c CreatedAPIKey
+		if err := json.Unmarshal(resp.Body.Bytes(), &c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	rw, ro, revoked := create(alice, false), create(alice, true), create(alice, false)
+	if resp := env.api.Delete(fmt.Sprintf("/api/apikeys/%d", revoked.Key.ID), alice); resp.Code != http.StatusNoContent {
+		t.Fatalf("revoke: %d %s", resp.Code, resp.Body.String())
+	}
+	var stored APIKey
+	db.First(&stored, rw.Key.ID)
+	if stored.TokenHash == rw.Token || stored.TokenHash != hashAPIKey(rw.Token) || !strings.HasPrefix(rw.Token, stored.Hint) {
+		t.Fatalf("stored key %+v must hold only the token's hash and a hint", stored)
+	}
+
+	record := map[string]any{"title": "box"}
+	tests := []struct {
+		name   string
+		method string
+		path   string
+		auth   string
+		body   any
+		want   int
+	}{
+		{"rw key reads", http.MethodGet, "/api/me", cfgBearer(rw.Token), nil, 200},
+		{"rw key writes", http.MethodPost, "/api/record", cfgBearer(rw.Token), record, 200},
+		{"ro key reads", http.MethodGet, "/api/records", cfgBearer(ro.Token), nil, 200},
+		{"ro key cannot write", http.MethodPost, "/api/record", cfgBearer(ro.Token), record, 403},
+		{"ro key cannot delete", http.MethodDelete, "/api/apikeys/1", cfgBearer(ro.Token), nil, 403},
+		{"revoked key", http.MethodGet, "/api/me", cfgBearer(revoked.Token), nil, 401},
+		{"key cannot list keys", http.MethodGet, "/api/apikeys", cfgBearer(rw.Token), nil, 403},
+		{"key cannot mint keys", http.MethodPost, "/api/apikeys", cfgBearer(rw.Token), map[string]any{"name": "x"}, 403},
+		{"other user cannot revoke", http.MethodDelete, fmt.Sprintf("/api/apikeys/%d", rw.Key.ID), bob, nil, 404},
+		{"other user sees no keys", http.MethodGet, "/api/apikeys", bob, nil, 200},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []any{tc.auth}
+			if tc.body != nil {
+				args = append(args, tc.body)
+			}
+			resp := env.api.Do(tc.method, tc.path, args...)
+			if resp.Code != tc.want {
+				t.Fatalf("code = %d, want %d: %s", resp.Code, tc.want, resp.Body.String())
+			}
+			if strings.HasPrefix(tc.auth, cfgBearer(apiKeyPrefix)) && tc.want != 401 {
+				if resp.Header().Get(SignedInHeader) != "1" {
+					t.Fatal("a valid API key must earn the signed-in mark")
+				}
+				var me MeResponse
+				if tc.path == "/api/me" && (json.Unmarshal(resp.Body.Bytes(), &me) != nil || me.Username != "alice") {
+					t.Fatalf("key must act as its owner, got %q", me.Username)
+				}
+			}
+			if tc.name == "other user sees no keys" && strings.TrimSpace(resp.Body.String()) != "[]" {
+				t.Fatalf("bob listed %s", resp.Body.String())
+			}
+		})
+	}
+
+	var rec Record
+	db.Where("title = ?", "box").First(&rec)
+	var u User
+	db.Where("username = ?", "alice").First(&u)
+	if rec.OwnerID == nil || *rec.OwnerID != u.ID {
+		t.Fatalf("record written by key owned by %v, want alice (%d)", rec.OwnerID, u.ID)
+	}
+	if db.First(&stored, rw.Key.ID); stored.LastUsedAt == nil {
+		t.Fatal("use must record lastUsedAt")
+	}
+}
+
+func TestCfgAPIKeyAllows(t *testing.T) {
+	safe := &huma.Operation{Metadata: map[string]any{readOnlySafe: true}}
+	plain := &huma.Operation{}
+	tests := []struct {
+		name     string
+		readOnly bool
+		method   string
+		op       *huma.Operation
+		want     bool
+	}{
+		{"rw posts", false, http.MethodPost, plain, true},
+		{"ro gets", true, http.MethodGet, plain, true},
+		{"ro heads", true, http.MethodHead, plain, true},
+		{"ro cannot post", true, http.MethodPost, plain, false},
+		{"ro cannot put", true, http.MethodPut, plain, false},
+		{"ro cannot patch", true, http.MethodPatch, plain, false},
+		{"ro cannot delete", true, http.MethodDelete, plain, false},
+		{"ro posts to a safe op", true, http.MethodPost, safe, true},
+		{"ro without an op", true, http.MethodPost, nil, false},
+	}
+	for _, tc := range tests {
+		if got := apiKeyAllows(APIKey{ReadOnly: tc.readOnly}, tc.method, tc.op); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }

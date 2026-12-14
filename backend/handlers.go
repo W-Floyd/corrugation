@@ -28,6 +28,9 @@ func RegisterHandlers(api huma.API) {
 	huma.Register(api, GetAuthConfigOperation, GetAuthConfigHandler)
 	huma.Register(api, LoginLocalOperation, LoginLocalHandler)
 	huma.Register(api, GetMeOperation, GetMeHandler)
+	huma.Register(api, ListAPIKeysOperation, ListAPIKeys)
+	huma.Register(api, CreateAPIKeyOperation, CreateAPIKey)
+	huma.Register(api, DeleteAPIKeyOperation, DeleteAPIKey)
 
 	huma.Register(api, ImportOperation, Import)
 	huma.Register(api, ResetStoreOperation, ResetStore)

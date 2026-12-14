@@ -24,6 +24,7 @@ type ImageSearchInput struct {
 var SearchByImageOperation = huma.Operation{
 	Method:      "POST",
 	Path:        "/api/search/image",
+	Metadata:    map[string]any{readOnlySafe: true},
 	Summary:     "Upload an image and search for similar records",
 	Description: `Accepts an image file via multipart form and searches the database for records with visually similar embeddings using the CLIP model. Returns matching records sorted by confidence score (dot product similarity). Images are processed through Infinity's embedding service and compared against existing record image embeddings.`,
 	Responses: map[string]*huma.Response{

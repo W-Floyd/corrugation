@@ -4,15 +4,28 @@ import { useRouter, useRoute } from "vue-router";
 import { useAuthStore } from "@/stores/auth";
 import { useToastsStore } from "@/stores/toasts";
 import { useRecordsStore } from "@/stores/records";
-import { api } from "@/api";
+import { api, type ApiKey } from "@/api";
 
 const router = useRouter();
 const route = useRoute();
 const authStore = useAuthStore();
 const toastsStore = useToastsStore();
 
-type Tab = "user" | "global" | "users" | "jobs" | "suggestion-jobs";
-const validTabs: Tab[] = ["user", "global", "users", "jobs", "suggestion-jobs"];
+type Tab =
+  | "user"
+  | "global"
+  | "users"
+  | "jobs"
+  | "suggestion-jobs"
+  | "api-keys";
+const validTabs: Tab[] = [
+  "user",
+  "global",
+  "users",
+  "jobs",
+  "suggestion-jobs",
+  "api-keys",
+];
 
 function tabFromRoute(): Tab {
   const t = route.params.tab;
@@ -573,6 +586,63 @@ async function invalidateEmbeddings() {
   }
 }
 
+// --- API keys ---
+const apiKeys = ref<ApiKey[]>([]);
+const apiKeysLoading = ref(false);
+const newKeyName = ref("");
+const newKeyReadOnly = ref(true);
+// shown once: the server keeps only its hash
+const newKeyToken = ref<string | null>(null);
+
+async function loadApiKeys() {
+  apiKeysLoading.value = true;
+  try {
+    apiKeys.value = await api.getApiKeys();
+  } catch {
+    // toast already shown
+  } finally {
+    apiKeysLoading.value = false;
+  }
+}
+
+async function createApiKey() {
+  try {
+    const created = await api.createApiKey(
+      newKeyName.value.trim(),
+      newKeyReadOnly.value,
+    );
+    apiKeys.value = [...apiKeys.value, created.key];
+    newKeyToken.value = created.token;
+    newKeyName.value = "";
+  } catch {
+    // toast already shown
+  }
+}
+
+async function copyNewKey() {
+  if (!newKeyToken.value) return;
+  await navigator.clipboard.writeText(newKeyToken.value);
+  toastsStore.add("Copied", "success");
+}
+
+async function revokeApiKey(key: ApiKey) {
+  if (!confirm(`Revoke "${key.name}"? Clients using it stop working.`)) return;
+  try {
+    await api.deleteApiKey(key.id);
+    apiKeys.value = apiKeys.value.filter((k) => k.id !== key.id);
+  } catch {
+    // toast already shown
+  }
+}
+
+const visibleTabs = computed<Tab[]>(() => [
+  ...(isAdmin.value
+    ? (["user", "global", "users", "jobs", "suggestion-jobs"] as Tab[])
+    : (["user", "jobs", "suggestion-jobs"] as Tab[])),
+  // keys act as a user, so they need sign-in
+  ...(currentUsername.value ? (["api-keys"] as Tab[]) : []),
+]);
+
 async function loadUsers() {
   usersLoading.value = true;
   try {
@@ -670,6 +740,7 @@ function selectTab(tab: Tab) {
   } else if (tab === "users") loadUsers();
   else if (tab === "jobs") loadJobs();
   else if (tab === "suggestion-jobs") loadSuggestionJobs();
+  else if (tab === "api-keys") loadApiKeys();
 }
 
 onMounted(() => {
@@ -684,6 +755,7 @@ onMounted(() => {
   } else if (tab === "users") loadUsers();
   else if (tab === "jobs") loadJobs();
   else if (tab === "suggestion-jobs") loadSuggestionJobs();
+  else if (tab === "api-keys") loadApiKeys();
 });
 </script>
 
@@ -719,9 +791,7 @@ onMounted(() => {
         class="mb-6 flex gap-1 border-b border-gray-200 dark:border-gray-700"
       >
         <button
-          v-for="tab in isAdmin
-            ? (['user', 'global', 'users', 'jobs', 'suggestion-jobs'] as Tab[])
-            : (['user', 'jobs', 'suggestion-jobs'] as Tab[])"
+          v-for="tab in visibleTabs"
           :key="tab"
           @click="selectTab(tab)"
           :class="[
@@ -740,7 +810,9 @@ onMounted(() => {
                   ? "Users"
                   : tab === "jobs"
                     ? "Embedding Jobs"
-                    : "Suggestion Jobs"
+                    : tab === "api-keys"
+                      ? "API Keys"
+                      : "Suggestion Jobs"
           }}
         </button>
       </div>
@@ -2179,6 +2251,104 @@ onMounted(() => {
       </div>
 
       <!-- Users Tab -->
+      <div v-if="activeTab === 'api-keys'" class="max-w-lg">
+        <p class="mb-4 text-sm text-gray-500 dark:text-gray-400">
+          Keys let a CLI or script call the API as you: send
+          <code>Authorization: Bearer &lt;key&gt;</code>. Read-only keys can
+          only make requests that change nothing.
+        </p>
+        <form
+          @submit.prevent="createApiKey"
+          class="mb-4 flex flex-wrap items-center gap-3"
+        >
+          <input
+            v-model="newKeyName"
+            required
+            maxlength="100"
+            placeholder="Name, e.g. laptop CLI"
+            class="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-1.5 text-sm dark:border-gray-600 dark:bg-gray-800"
+          />
+          <label class="flex items-center gap-1.5 text-sm">
+            <input v-model="newKeyReadOnly" type="checkbox" />
+            Read-only
+          </label>
+          <button
+            type="submit"
+            :disabled="!newKeyName.trim()"
+            class="rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-40"
+          >
+            Create key
+          </button>
+        </form>
+        <div
+          v-if="newKeyToken"
+          class="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-900/30"
+        >
+          <p class="mb-2">Copy this key now; it won't be shown again.</p>
+          <div class="flex items-center gap-2">
+            <code
+              class="min-w-0 flex-1 overflow-x-auto rounded bg-white px-2 py-1 font-mono text-xs dark:bg-gray-900"
+              >{{ newKeyToken }}</code
+            >
+            <button
+              type="button"
+              @click="copyNewKey"
+              class="rounded-lg bg-gray-100 px-3 py-1 text-xs font-medium hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600"
+            >
+              Copy
+            </button>
+            <button
+              type="button"
+              @click="newKeyToken = null"
+              class="rounded-lg px-2 py-1 text-xs text-gray-500 hover:text-gray-900 dark:hover:text-white"
+            >
+              Done
+            </button>
+          </div>
+        </div>
+        <div v-if="apiKeysLoading" class="text-gray-500">Loading…</div>
+        <div v-else class="flex flex-col gap-2">
+          <div
+            v-for="key in apiKeys"
+            :key="key.id"
+            class="flex items-center justify-between rounded-lg border border-gray-200 bg-white px-4 py-3 dark:border-gray-700 dark:bg-gray-800"
+          >
+            <div class="flex min-w-0 flex-col">
+              <span class="text-sm font-medium">{{ key.name }}</span>
+              <span class="text-xs text-gray-400 dark:text-gray-500">
+                <code>{{ key.hint }}…</code> · created
+                {{ new Date(key.createdAt).toLocaleDateString() }} ·
+                {{
+                  key.lastUsedAt
+                    ? `last used ${new Date(key.lastUsedAt).toLocaleString()}`
+                    : "never used"
+                }}
+              </span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span
+                :class="[
+                  'rounded-full px-2 py-0.5 text-xs',
+                  key.readOnly
+                    ? 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300'
+                    : 'bg-amber-100 text-amber-700 dark:bg-amber-900 dark:text-amber-300',
+                ]"
+                >{{ key.readOnly ? "read-only" : "read-write" }}</span
+              >
+              <button
+                @click="revokeApiKey(key)"
+                class="rounded-lg bg-red-100 px-3 py-1 text-xs font-medium text-red-700 hover:bg-red-200 dark:bg-red-900/40 dark:text-red-400 dark:hover:bg-red-900"
+              >
+                Revoke
+              </button>
+            </div>
+          </div>
+          <div v-if="apiKeys.length === 0" class="text-sm text-gray-500">
+            No API keys yet.
+          </div>
+        </div>
+      </div>
+
       <div v-if="activeTab === 'users'" class="max-w-lg">
         <div v-if="usersLoading" class="text-gray-500">Loading…</div>
         <div v-else>

@@ -34,7 +34,7 @@ func TestMain(m *testing.M) {
 func resetDB(t *testing.T) {
 	t.Helper()
 	for _, table := range []string{
-		"artifacts", "artifact_suggestions", "embedding_jobs", "embeddings",
+		"api_keys", "artifacts", "artifact_suggestions", "embedding_jobs", "embeddings",
 		"global_configs", "records", "scanned_codes", "suggestion_jobs", "users",
 	} {
 		if err := db.Exec("DELETE FROM " + table).Error; err != nil {

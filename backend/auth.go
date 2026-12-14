@@ -186,8 +186,8 @@ type cachedToken struct {
 // nil when auth is disabled (all connections are anonymous).
 var ValidateToken func(token string) (username string, err error)
 
-// SignedInHeader marks every answer to a request with a verified JWT, so a log-reading blocker in front
-// (CrowdSec reading the proxy's log) can pass over signed-in users. An answer header, so a client cannot
+// SignedInHeader marks every answer to a request with a verified JWT or API key, so a log-reading blocker in
+// front (CrowdSec reading the proxy's log) can pass over signed-in users. An answer header, so a client cannot
 // claim it; the local-username fallback accepts any string, so it never earns the mark.
 const SignedInHeader = "X-Corrugation-Auth"
 
@@ -218,7 +218,13 @@ func NewAuthMiddleware(api huma.API, issuer, jwksURL string, insecureSkipVerify 
 		return usernameStr, nil
 	}
 
-	ValidateToken = resolve
+	ValidateToken = func(token string) (string, error) {
+		if isAPIKeyToken(token) {
+			_, username, err := lookupAPIKey(token)
+			return username, err
+		}
+		return resolve(token)
+	}
 
 	return func(ctx huma.Context, next func(huma.Context)) {
 		path := ctx.URL().Path
@@ -238,6 +244,23 @@ func NewAuthMiddleware(api huma.API, issuer, jwksURL string, insecureSkipVerify 
 		if token == "" {
 			Log.Warnf("[auth] missing token: %s %s", ctx.Method(), ctx.URL().Path)
 			huma.WriteErr(api, ctx, http.StatusUnauthorized, "Unauthorized")
+			return
+		}
+		if isAPIKeyToken(token) {
+			key, username, err := lookupAPIKey(token)
+			if err != nil {
+				Log.Warnf("[auth] invalid API key: %s %s: %v", ctx.Method(), path, err)
+				huma.WriteErr(api, ctx, http.StatusUnauthorized, "Unauthorized")
+				return
+			}
+			ctx.SetHeader(SignedInHeader, "1")
+			if !apiKeyAllows(key, ctx.Method(), ctx.Operation()) {
+				huma.WriteErr(api, ctx, http.StatusForbidden, "read-only API key")
+				return
+			}
+			ctx = huma.WithValue(ctx, usernameContextKey, username)
+			ctx = huma.WithValue(ctx, apiKeyContextKey, key)
+			next(ctx)
 			return
 		}
 		// Try JWT validation first. If it fails and AllowLocalUsernameLogin is

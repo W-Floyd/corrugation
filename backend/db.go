@@ -134,6 +134,7 @@ func BackfillLegacyEmbeddingsOnStart() error {
 func InitAndMigrateDB() error {
 	Log.Info("running DB migrations")
 	return db.AutoMigrate(
+		&APIKey{},
 		&Artifact{},
 		&ArtifactSuggestion{},
 		&EmbeddingJob{},

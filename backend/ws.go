@@ -100,7 +100,7 @@ func usernameFromRequest(r *http.Request) string {
 	}
 	username, err := ValidateToken(token)
 	if err != nil {
-		if cfg, cfgErr := loadGlobalConfig(); cfgErr == nil && cfg.AllowLocalUsernameLogin {
+		if cfg, cfgErr := loadGlobalConfig(); cfgErr == nil && cfg.AllowLocalUsernameLogin && !isAPIKeyToken(token) {
 			return token
 		}
 		return ""

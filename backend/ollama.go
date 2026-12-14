@@ -348,6 +348,7 @@ var SuggestFromImageOperation = huma.Operation{
 	Path:          "/api/suggest",
 	DefaultStatus: http.StatusOK,
 	OperationID:   "suggest-from-image",
+	Metadata:      map[string]any{readOnlySafe: true},
 }
 
 func SuggestFromImage(ctx context.Context, input *struct {

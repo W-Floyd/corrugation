@@ -66,6 +66,15 @@ export async function withErrorToast<T>(
   }
 }
 
+export type ApiKey = {
+  id: number;
+  name: string;
+  hint: string;
+  readOnly: boolean;
+  createdAt: string;
+  lastUsedAt: string | null;
+};
+
 export const api = {
   // Fetch records at a location. id=0 → top-level. global=true → all.
   async getRecords(
@@ -533,6 +542,27 @@ export const api = {
   > {
     const response = await apiFetch("/api/users");
     return response.json();
+  },
+
+  async getApiKeys(): Promise<ApiKey[]> {
+    const response = await apiFetch("/api/apikeys");
+    return response.json();
+  },
+
+  async createApiKey(
+    name: string,
+    readOnly: boolean,
+  ): Promise<{ key: ApiKey; token: string }> {
+    const response = await apiFetch("/api/apikeys", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, readOnly }),
+    });
+    return response.json();
+  },
+
+  async deleteApiKey(id: number): Promise<void> {
+    await apiFetch(`/api/apikeys/${id}`, { method: "DELETE" });
   },
 
   async setUserAdmin(username: string, isAdmin: boolean): Promise<void> {

@@ -68,6 +68,14 @@ Defined in `global-config.go` as the `GlobalConfig` struct with LogLevel and Gen
 ### Auth
 - `GET /api/auth/config` - Get OIDC config (enabled, endpoints, client ID)
 
+### API keys
+Bearer tokens (`crg_…`) for CLIs, acting as their owner; only a SHA-256 hash is stored. Need OIDC auth enabled.
+Read-only keys may call GET/HEAD and operations with `Metadata[readOnlySafe]` (image search, suggest); anything else gets 403.
+Keys cannot manage keys.
+- `GET /api/apikeys` - List your keys
+- `POST /api/apikeys` - Create (`name`, `readOnly`); the token is returned only here
+- `DELETE /api/apikeys/{id}` - Revoke
+
 ### Embeddings
 - `GET /api/embeddings/progress` - Get job status counts (total, pending, processing, done, failed)
 - `GET /api/embeddings/search-progress` - Get search embedding progress by scope
