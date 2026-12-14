@@ -90,9 +90,21 @@ export const useRecordsStore = defineStore("records", () => {
     return tree;
   }
 
-  async function reload(): Promise<void> {
+  // Overlapping reloads (WS events plus a caller's own await) can resolve out of order;
+  // only the newest applies, and superseded callers wait for it.
+  let reloadSeq = 0;
+  let latestReload: Promise<void> = Promise.resolve();
+  function reload(): Promise<void> {
+    const seq = ++reloadSeq;
+    latestReload = fetchAllRecords(seq);
+    return latestReload;
+  }
+
+  async function fetchAllRecords(seq: number): Promise<void> {
     try {
-      allRecords.value = await api.getRecords(0, { global: true });
+      const records = await api.getRecords(0, { global: true });
+      if (seq !== reloadSeq) return latestReload;
+      allRecords.value = records;
       locationtree.value = buildLocationTree(currentRecord.value);
       isLoading.value = false;
       const existingIds = new Set(allRecords.value.map((r) => r.ID));
@@ -217,7 +229,7 @@ export const useRecordsStore = defineStore("records", () => {
           offlineToastId = null;
           useToastsStore().add("Embedding server is online", "success");
         }
-      } else {
+      } else if (e.data === "update") {
         reload();
       }
     };
