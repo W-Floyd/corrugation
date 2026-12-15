@@ -18,6 +18,11 @@ require (
 )
 
 require (
+	github.com/makiuchi-d/gozxing v0.1.1
+	gopkg.in/yaml.v3 v3.0.1
+)
+
+require (
 	github.com/chewxy/math32 v1.10.1 // indirect
 	github.com/danielgtaylor/mexpr v1.10.1 // indirect
 	github.com/danielgtaylor/shorthand/v2 v2.3.0 // indirect
@@ -33,7 +38,6 @@ require (
 	github.com/lestrrat-go/httprc v1.0.6 // indirect
 	github.com/lestrrat-go/iter v1.0.2 // indirect
 	github.com/lestrrat-go/option v1.0.1 // indirect
-	github.com/makiuchi-d/gozxing v0.1.1 // indirect
 	github.com/mattn/go-isatty v0.0.22 // indirect
 	github.com/mattn/go-sqlite3 v1.14.42 // indirect
 	github.com/segmentio/asm v1.2.1 // indirect

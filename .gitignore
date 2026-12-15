@@ -12,3 +12,4 @@ corrugation
 __debug_bin*
 .env
 frontend/favicons/
+*.pdf
