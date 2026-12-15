@@ -277,7 +277,7 @@ export const useRecordsStore = defineStore("records", () => {
     currentRecord.value = recordId;
     locationtree.value = buildLocationTree(recordId);
     import("../router").then(({ default: router }) => {
-      router.push({ query: recordId === 0 ? {} : { record: recordId } });
+      router.push({ query: recordId === 0 ? {} : { r: recordId } });
     });
     searchtext.value = "";
   }

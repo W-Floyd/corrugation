@@ -230,9 +230,7 @@ const isDescendantOf = (recordId: number, ancestorId: number): boolean => {
 const moveUp = (): void => {
   if (recordsStore.currentRecord !== 0) {
     const currentRec = recordsStore.recordMap[recordsStore.currentRecord];
-    if (currentRec?.ParentID !== undefined) {
-      emit("moveConfirmed", currentRec.ParentID);
-    }
+    if (currentRec) emit("moveConfirmed", currentRec.ParentID ?? 0);
   }
 };
 
@@ -342,8 +340,17 @@ const handleMoveKeydown = (e: KeyboardEvent): void => {
     }
   }
 
-  // Handle H/U shortcuts only when not in input
-  if (e.key === "h" || e.key === "H") {
+  // The dialog opens unfocused so H/U work at once; Tab enters the search.
+  const overlay = moveSearchInputRef.value?.parentElement;
+  if (e.key === "Tab" && !overlay?.contains(target)) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    moveSearchInputRef.value?.focus();
+  } else if (e.key === "Enter" && !target.matches("button")) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    emit("moveConfirmed", moveTargetLocation.value);
+  } else if (e.key === "h" || e.key === "H") {
     e.preventDefault();
     e.stopImmediatePropagation();
     emit("moveConfirmed", recordsStore.currentRecord);
@@ -365,7 +372,6 @@ watch(
           ? (results[0]?.record.ID ?? 0)
           : recordsStore.currentRecord;
       window.addEventListener("keydown", handleMoveKeydown, true);
-      nextTick(() => moveSearchInputRef.value?.focus());
     } else {
       window.removeEventListener("keydown", handleMoveKeydown, true);
     }
@@ -543,8 +549,11 @@ const handleQuickCaptureNewChild = async (): Promise<void> => {
       }
       try {
         const artifactId = await api.uploadArtifact(files[0]);
+        await api.createRecord({
+          ParentID: props.appRecord.ID,
+          Artifacts: [artifactId],
+        });
         await recordsStore.reload();
-        await api.patchRecord(props.appRecord.ID, { Artifacts: [artifactId] });
         toastsStore.add("Record created from photo");
       } catch {
         toastsStore.add("Failed to create record from photo");
@@ -755,7 +764,7 @@ const handleEditArtifact = async (file: File): Promise<void> => {
       ...localRecord.value,
       Artifacts: [...(localRecord.value.Artifacts ?? []), { ID: artifactId }],
     };
-    await api.updateRecord(props.appRecord.ID, { Artifacts: artifactIds });
+    await api.patchRecord(props.appRecord.ID, { Artifacts: artifactIds });
     await recordsStore.reload();
     emit("recordUpdated", localRecord.value);
     toastsStore.add("Artifact uploaded", "info");
@@ -766,6 +775,13 @@ const handleEditArtifact = async (file: File): Promise<void> => {
     pendingImages.value = pendingImages.value.filter((u) => u !== blobUrl);
     URL.revokeObjectURL(blobUrl);
   }
+};
+
+// Keyboard focus only: selecting clears a pending delete confirmation, which
+// on mouse focus would unmount the confirm button before its click lands.
+const handleFocusIn = (e: FocusEvent): void => {
+  if (props.isSelected) return;
+  if ((e.target as HTMLElement).matches(":focus-visible")) emit("select");
 };
 
 defineExpose({ cardEl });
@@ -789,6 +805,7 @@ defineExpose({ cardEl });
       isDragging ? 'opacity-40' : '',
     ]"
     @click="emit('select')"
+    @focusin="handleFocusIn"
     @pointerdown="handlePointerDown"
     @pointerup="handlePointerUp"
     @dragstart="handleDragStart"

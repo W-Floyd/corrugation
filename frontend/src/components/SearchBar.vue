@@ -11,6 +11,7 @@ import BrainIcon from "vue-material-design-icons/Brain.vue";
 import { useRecordsStore } from "@/stores/records";
 
 const props = defineProps<{ showHint?: boolean }>();
+const emit = defineEmits<{ exitDown: [] }>();
 
 const recordsStore = useRecordsStore();
 
@@ -29,14 +30,18 @@ const handleSearchInput = (): void => {
 
   debounceTimer.value = setTimeout(() => {
     recordsStore.debouncesearch();
-    recordsStore.searching = true;
   }, 500);
 };
 
-const onWorldChange = (): void => {
-  if (recordsStore.searchtext.trim() !== "") {
-    recordsStore.searching = true;
+// Run any pending debounced search now, so the parent selects from fresh results.
+const exitDown = (): void => {
+  if (debounceTimer.value) {
+    clearTimeout(debounceTimer.value);
+    debounceTimer.value = null;
+    recordsStore.debouncesearch();
   }
+  searchInputEl.value?.blur();
+  emit("exitDown");
 };
 
 const resetSearch = (): void => {
@@ -65,7 +70,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="mb-4 flex flex-row flex-wrap items-center gap-2">
+  <div
+    class="mb-4 flex flex-row flex-wrap items-center"
+    :class="props.showHint ? 'gap-3' : 'gap-2'"
+  >
     <!-- Search icon -->
     <div class="text-gray-500 dark:text-gray-400">
       <MagnifyIcon :size="24" />
@@ -75,18 +83,22 @@ onBeforeUnmount(() => {
     <div class="flex items-center">
       <label
         class="relative flex cursor-pointer items-center"
-        title="Only search in current record"
+        title="Search all records, not just the current one"
       >
         <input
           type="checkbox"
           v-model="recordsStore.filterworld"
           class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-          @change="onWorldChange"
         />
         <EarthIcon
           class="relative ml-1 text-sm text-gray-600 dark:text-gray-400"
           :size="16"
         />
+        <span
+          v-if="props.showHint"
+          class="ml-1 text-xs whitespace-nowrap text-gray-600 dark:text-gray-400"
+          >Everywhere</span
+        >
         <KbdHint contents="G" :show="props.showHint" :center="true" />
       </label>
     </div>
@@ -106,6 +118,11 @@ onBeforeUnmount(() => {
           class="relative ml-1 text-sm text-gray-600 dark:text-gray-400"
           :size="16"
         />
+        <span
+          v-if="props.showHint"
+          class="ml-1 text-xs whitespace-nowrap text-gray-600 dark:text-gray-400"
+          >Text meaning</span
+        >
         <KbdHint contents="W" :show="props.showHint" :center="true" />
       </label>
     </div>
@@ -125,6 +142,11 @@ onBeforeUnmount(() => {
           class="relative ml-1 text-sm text-gray-600 dark:text-gray-400"
           :size="16"
         />
+        <span
+          v-if="props.showHint"
+          class="ml-1 text-xs whitespace-nowrap text-gray-600 dark:text-gray-400"
+          >Exact text</span
+        >
         <KbdHint contents="T" :show="props.showHint" :center="true" />
       </label>
     </div>
@@ -144,6 +166,11 @@ onBeforeUnmount(() => {
           class="relative ml-1 text-sm text-gray-600 dark:text-gray-400"
           :size="16"
         />
+        <span
+          v-if="props.showHint"
+          class="ml-1 text-xs whitespace-nowrap text-gray-600 dark:text-gray-400"
+          >Image</span
+        >
         <KbdHint contents="I" :show="props.showHint" :center="true" />
       </label>
     </div>
@@ -163,6 +190,11 @@ onBeforeUnmount(() => {
           class="relative ml-1 text-sm text-gray-600 dark:text-gray-400"
           :size="16"
         />
+        <span
+          v-if="props.showHint"
+          class="ml-1 text-xs whitespace-nowrap text-gray-600 dark:text-gray-400"
+          >AI suggestion</span
+        >
         <KbdHint contents="S" :show="props.showHint" :center="true" />
       </label>
     </div>
@@ -174,6 +206,7 @@ onBeforeUnmount(() => {
         v-model="recordsStore.searchtextpredebounce"
         @input="handleSearchInput"
         @keydown.enter.stop="searchInputEl?.blur()"
+        @keydown.down.prevent.stop="exitDown"
         @keydown.esc.stop="searchInputEl?.blur()"
         placeholder="Search for a record..."
         type="search"

@@ -619,6 +619,14 @@ async function createApiKey() {
   }
 }
 
+// served by the backend outside /api, so no sign-in is needed to read it
+const apiSpecUrl = `${location.origin}/openapi.yaml`;
+
+async function copyApiSpecUrl() {
+  await navigator.clipboard.writeText(apiSpecUrl);
+  toastsStore.add("Copied", "success");
+}
+
 async function copyNewKey() {
   if (!newKeyToken.value) return;
   await navigator.clipboard.writeText(newKeyToken.value);
@@ -2257,6 +2265,25 @@ onMounted(() => {
           <code>Authorization: Bearer &lt;key&gt;</code>. Read-only keys can
           only make requests that change nothing.
         </p>
+        <div class="mb-4 flex items-center gap-2 text-sm">
+          <span class="shrink-0 text-gray-500 dark:text-gray-400"
+            >API docs (OpenAPI):</span
+          >
+          <a
+            :href="apiSpecUrl"
+            target="_blank"
+            rel="noopener"
+            class="min-w-0 flex-1 truncate font-mono text-xs text-blue-600 hover:underline dark:text-sky-400"
+            >{{ apiSpecUrl }}</a
+          >
+          <button
+            type="button"
+            @click="copyApiSpecUrl"
+            class="rounded-lg bg-gray-100 px-3 py-1 text-xs font-medium hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600"
+          >
+            Copy
+          </button>
+        </div>
         <form
           @submit.prevent="createApiKey"
           class="mb-4 flex flex-wrap items-center gap-3"

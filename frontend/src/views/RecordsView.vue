@@ -180,6 +180,26 @@ const handleQuickCaptureNewChild = async (parentId: number): Promise<void> => {
   }
 };
 
+// A search the search bar just flushed sets `searching` on the next tick; wait
+// for its results rather than selecting from the stale list.
+let selectFirstWhenSearched = false;
+const selectFirstRecord = async (): Promise<void> => {
+  await nextTick();
+  if (recordsStore.searching) {
+    selectFirstWhenSearched = true;
+    return;
+  }
+  selectedRecordId.value = visibleRecords.value[0]?.ID ?? null;
+};
+watch(
+  () => recordsStore.searching,
+  (searching) => {
+    if (searching || !selectFirstWhenSearched) return;
+    selectFirstWhenSearched = false;
+    selectedRecordId.value = visibleRecords.value[0]?.ID ?? null;
+  },
+);
+
 const navigateGrid = (direction: "up" | "down" | "left" | "right"): void => {
   const records = visibleRecords.value;
   if (records.length === 0) return;
@@ -474,15 +494,33 @@ watch(
 );
 
 watch(
-  () => route.query.record,
+  // ?r= keeps QR-code URLs short; ?record= is the legacy form, still read.
+  () => route.query.r ?? route.query.record,
   async (newId) => {
-    // No ?record means the top level.
+    // ?l= is resolved by the watcher below; don't reset to the top level (dropping it).
+    if (!newId && route.query.l) return;
+    // No ?r means the top level.
     const id = newId ? parseInt(newId as string, 10) : 0;
     if (!isNaN(id) && id !== recordsStore.currentRecord) {
       await recordsStore.setCurrentRecord(id);
     }
   },
   // Also apply the URL on page load, not only on later navigation.
+  { immediate: true },
+);
+
+// ?l=<reference number> opens that record. Re-runs as records load; once resolved,
+// setCurrentRecord rewrites the URL to ?r=<id>, which ends it.
+watch(
+  () => [route.query.l, recordsStore.allRecords] as const,
+  async ([l]) => {
+    const ref = (Array.isArray(l) ? l[0] : l)?.trim().toLowerCase();
+    if (!ref) return;
+    const rec = recordsStore.allRecords.find(
+      (r) => r.ReferenceNumber?.trim().toLowerCase() === ref,
+    );
+    if (rec) await recordsStore.setCurrentRecord(rec.ID);
+  },
   { immediate: true },
 );
 </script>
@@ -525,7 +563,11 @@ watch(
             <LogoutIcon :size="18" />
           </button>
         </div>
-        <SearchBar ref="searchBarRef" :show-hint="showHint" />
+        <SearchBar
+          ref="searchBarRef"
+          :show-hint="showHint"
+          @exit-down="selectFirstRecord"
+        />
       </div>
 
       <div class="mt-8 w-full px-4">
