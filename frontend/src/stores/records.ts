@@ -324,15 +324,26 @@ export const useRecordsStore = defineStore("records", () => {
     return allRecords.value.some((r) => (r.ParentID ?? 0) === recordId);
   }
 
+  // Title, then Ref#, then ID; records missing a field sort after those that have it.
+  function compareRecords(a: BackendRecord, b: BackendRecord): number {
+    for (const key of ["Title", "ReferenceNumber"] as const) {
+      const va = a[key]?.trim() ?? "";
+      const vb = b[key]?.trim() ?? "";
+      if (!va !== !vb) return va ? -1 : 1;
+      const c = va.localeCompare(vb, undefined, {
+        numeric: true,
+        sensitivity: "base",
+      });
+      if (c) return c;
+    }
+    return a.ID - b.ID;
+  }
+
   function listChildLocations(recordId: number): number[] {
     return allRecords.value
       .filter((r) => (r.ParentID ?? 0) === recordId)
-      .map((r) => r.ID)
-      .sort((a, b) => {
-        const na = nameMap.value[a]?.toLowerCase() ?? "";
-        const nb = nameMap.value[b]?.toLowerCase() ?? "";
-        return na.localeCompare(nb, undefined, { numeric: true });
-      });
+      .sort(compareRecords)
+      .map((r) => r.ID);
   }
 
   function load(locationId: number, searchTextVal: string): BackendRecord[] {
@@ -349,11 +360,7 @@ export const useRecordsStore = defineStore("records", () => {
     }
     return allRecords.value
       .filter((r) => (r.ParentID ?? 0) === locationId)
-      .sort((a, b) => {
-        const na = (a.Title ?? "").toLowerCase();
-        const nb = (b.Title ?? "").toLowerCase();
-        return na.localeCompare(nb, undefined, { numeric: true });
-      });
+      .sort(compareRecords);
   }
 
   function debouncesearch(): void {

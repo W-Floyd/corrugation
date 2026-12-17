@@ -13,3 +13,4 @@ __debug_bin*
 .env
 frontend/favicons/
 *.pdf
+*.DS_Store
