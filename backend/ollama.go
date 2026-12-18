@@ -42,32 +42,40 @@ type ArtifactSuggestion struct {
 	ArtifactID  uint   `gorm:"not null;uniqueIndex:idx_artifact_suggestion"`
 	OllamaModel string `gorm:"not null;uniqueIndex:idx_artifact_suggestion"`
 	PromptHash  string `gorm:"not null;default:'';index"`
-	Name        string
-	Description string
-	Quantity    *uint
+	// Which of the record's photos the suggestion was made from; "" for a lone photo.
+	PhotoSetHash string `gorm:"not null;default:''"`
+	Name         string
+	Description  string
+	Quantity     *uint
 }
 
 func saveSuggestion(artifactID uint, model, promptHash string, s ItemSuggestions) error {
+	return saveSuggestionForPhotos(artifactID, model, promptHash, "", s)
+}
+
+func saveSuggestionForPhotos(artifactID uint, model, promptHash, photoSetHash string, s ItemSuggestions) error {
 	var existing ArtifactSuggestion
 	err := db.Where("artifact_id = ? AND ollama_model = ?", artifactID, model).First(&existing).Error
 	if err == nil {
 		return db.Model(&existing).Updates(map[string]interface{}{
-			"prompt_hash": promptHash,
-			"name":        s.Name,
-			"description": s.Description,
-			"quantity":    s.Quantity,
+			"prompt_hash":    promptHash,
+			"photo_set_hash": photoSetHash,
+			"name":           s.Name,
+			"description":    s.Description,
+			"quantity":       s.Quantity,
 		}).Error
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
 	return db.Create(&ArtifactSuggestion{
-		ArtifactID:  artifactID,
-		OllamaModel: model,
-		PromptHash:  promptHash,
-		Name:        s.Name,
-		Description: s.Description,
-		Quantity:    s.Quantity,
+		ArtifactID:   artifactID,
+		OllamaModel:  model,
+		PromptHash:   promptHash,
+		PhotoSetHash: photoSetHash,
+		Name:         s.Name,
+		Description:  s.Description,
+		Quantity:     s.Quantity,
 	}).Error
 }
 
@@ -88,8 +96,11 @@ const suggestPrompt = `You are analyzing a household inventory item photo. Retur
 
 Respond with valid JSON only. No explanation, no markdown.`
 
-func generateItemSuggestions(address, model, prompt string, numCtx int, imageData []byte) (ItemSuggestions, error) {
-	b64 := base64.StdEncoding.EncodeToString(imageData)
+func generateItemSuggestions(address, model, prompt string, numCtx int, images ...[]byte) (ItemSuggestions, error) {
+	b64 := make([]string, len(images))
+	for i, img := range images {
+		b64[i] = base64.StdEncoding.EncodeToString(img)
+	}
 
 	schema := map[string]any{
 		"type": "object",
@@ -103,13 +114,16 @@ func generateItemSuggestions(address, model, prompt string, numCtx int, imageDat
 	reqBody := ollamaGenerateRequest{
 		Model:  model,
 		Prompt: prompt,
-		Images: []string{b64},
+		Images: b64,
 		Stream: false,
 		Format: schema,
 		Options: map[string]any{
-			"num_ctx":        numCtx,
-			"num_predict":    512,
-			"repeat_penalty": 1.3,
+			"num_ctx":     numCtx,
+			"num_predict": 512,
+			// 1.3 also penalised the tokens that end a JSON number, so quantity
+			// ran on into digits like 1024583697 on ~70% of photos; 1.1 still
+			// showed no word loops across 38 qwen2.5vl:3b runs.
+			"repeat_penalty": 1.1,
 		},
 	}
 

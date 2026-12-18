@@ -2,8 +2,10 @@ package backend
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"image/png"
@@ -428,7 +430,7 @@ func TestCfgProcessSuggestionJob(t *testing.T) {
 	}
 
 	s, _ := GetArtifactSuggestion(art.ID, "vision-m")
-	if s == nil || s.Name != "Red Mug" || s.PromptHash != InputHash("alice prompt") {
+	if s == nil || s.Name != "Red Mug" || s.PromptHash != suggestionPromptHash("alice prompt") {
 		t.Fatalf("suggestion: %+v", s)
 	}
 	var emb []Embedding
@@ -515,7 +517,7 @@ func TestCfgBackfillSuggestionsCounts(t *testing.T) {
 	withPreview := cfgImageArtifact(t, &rec.ID, nil, 2, 2)
 	db.Model(&withPreview).Update("small_preview_id", preview.ID) // previews are not user content
 
-	saveSuggestion(cached.ID, model, InputHash(ollamaSuggestPrompt), ItemSuggestions{Name: "x"})
+	saveSuggestion(cached.ID, model, suggestionPromptHash(ollamaSuggestPrompt), ItemSuggestions{Name: "x"})
 	saveSuggestion(stalePrompt.ID, model, InputHash("old prompt"), ItemSuggestions{Name: "x"})
 
 	// candidates: needs, needsAnon, stalePrompt, withPreview  (cached, previews and recordless excluded)
@@ -720,5 +722,85 @@ func TestCfgResetStuckSuggestionJobs(t *testing.T) {
 	db.First(&active, active.ID)
 	if stuck.Status != JobStatusPending || active.Status != JobStatusProcessing {
 		t.Fatalf("stuck=%s active=%s", stuck.Status, active.Status)
+	}
+}
+
+func TestCfgRecordSuggestionUsesAllPhotos(t *testing.T) {
+	f := cfgStartOllama(t)
+	api := newTestAPI(t)
+	cfgDrainSuggestionQueue(t)
+	fakeInfinity(t, func(string) []float64 { return []float64{1, 2} })
+	SetInfinityConfig("", "txt", "img", "", "")
+	model := "vision-m"
+
+	rec := cfgMkRecord(t, "r", nil)
+	var arts []Artifact
+	for range maxSuggestionPhotos + 1 {
+		arts = append(arts, cfgImageArtifact(t, &rec.ID, nil, 4, 4))
+	}
+	suggestionOf := func(a Artifact) ArtifactSuggestionBody {
+		resp := api.Get("/api/artifact/" + strconv.Itoa(int(a.ID)) + "/suggestion")
+		var b ArtifactSuggestionBody
+		json.Unmarshal(resp.Body.Bytes(), &b)
+		return b
+	}
+	pendingJobs := func() (ids []uint) {
+		db.Model(&SuggestionJob{}).Where("status = ?", JobStatusPending).Pluck("artifact_id", &ids)
+		return
+	}
+
+	// Any photo's job describes the record from its first photos, for every photo.
+	if j := cfgRunJob(t, arts[2].ID, nil, "", model); j.Status != JobStatusDone {
+		t.Fatalf("%+v", j)
+	}
+	calls := f.generateCalls()
+	if len(calls) != 1 || len(calls[0].Images) != maxSuggestionPhotos {
+		t.Fatalf("want 1 call with %d images, got %d calls", maxSuggestionPhotos, len(calls))
+	}
+	if want := fmt.Sprintf(multiPhotoPromptSuffix, maxSuggestionPhotos); !strings.HasSuffix(calls[0].Prompt, want) {
+		t.Fatalf("multi-photo prompt = %q", calls[0].Prompt)
+	}
+	for _, a := range arts {
+		if b := suggestionOf(a); b.Status != "ready" || b.Name != "Red Mug" {
+			t.Fatalf("artifact %d: %+v", a.ID, b)
+		}
+	}
+	if j := cfgRunJob(t, arts[len(arts)-1].ID, nil, "", model); j.Status != JobStatusDone || len(f.generateCalls()) != 1 {
+		t.Fatalf("sibling job must reuse the record's suggestion: calls=%d", len(f.generateCalls()))
+	}
+	if n, _ := SuggestionBackfillCount(model); n != 0 {
+		t.Fatalf("backfill count %d with fresh suggestions", n)
+	}
+
+	// Removing a photo queues a refresh and makes the old suggestion stale.
+	db.Exec("DELETE FROM suggestion_jobs")
+	if err := DeleteArtifactFromDB(context.WithValue(dbCtx, usernameContextKey, ""), arts[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := pendingJobs(); len(got) != 1 || got[0] != arts[1].ID {
+		t.Fatalf("pending jobs after delete: %v, want [%d]", got, arts[1].ID)
+	}
+	if n, _ := SuggestionBackfillCount(model); n != 1 {
+		t.Fatalf("backfill count %d, want the 1 record with changed photos", n)
+	}
+	if b := suggestionOf(arts[3]); b.Status != "stale" {
+		t.Fatalf("after delete: %+v", b)
+	}
+	if j := cfgRunJob(t, arts[1].ID, nil, "", model); j.Status != JobStatusDone || len(f.generateCalls()) != 2 {
+		t.Fatalf("refresh: %+v calls=%d", j, len(f.generateCalls()))
+	}
+
+	// Attaching photos through PATCH queues a refresh.
+	db.Exec("DELETE FROM suggestion_jobs")
+	other := cfgMkRecord(t, "o", nil)
+	p1, p2 := cfgImageArtifact(t, nil, nil, 4, 4), cfgImageArtifact(t, nil, nil, 4, 4)
+	if resp := api.Patch("/api/record/"+strconv.Itoa(int(other.ID)), map[string]any{"Artifacts": []uint{p1.ID, p2.ID}}); resp.Code != 200 {
+		t.Fatalf("%d %s", resp.Code, resp.Body.String())
+	}
+	if got := pendingJobs(); len(got) != 1 || got[0] != p1.ID {
+		t.Fatalf("pending jobs after attach: %v, want [%d]", got, p1.ID)
+	}
+	if j := cfgRunJob(t, p2.ID, nil, "", model); j.Status != JobStatusDone || len(f.generateCalls()[2].Images) != 2 {
+		t.Fatalf("attached photos not sent together: %+v", j)
 	}
 }

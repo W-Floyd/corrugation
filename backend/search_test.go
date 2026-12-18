@@ -690,7 +690,7 @@ func TestSrchRepeatSearchSettles(t *testing.T) {
 		{"suggestion stored without its text embedding", func(t *testing.T, o *cfgFakeOllama) {
 			a := srchArtifact(t, srchRecord(t, "apple", nil), red)
 			_, model, prompt, _, _ := effectiveOllamaConfig()
-			if err := saveSuggestion(a, model, InputHash(prompt), ItemSuggestions{Name: "Red Apple"}); err != nil {
+			if err := saveSuggestion(a, model, suggestionPromptHash(prompt), ItemSuggestions{Name: "Red Apple"}); err != nil {
 				t.Fatal(err)
 			}
 		}},

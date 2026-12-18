@@ -168,7 +168,7 @@ func SearchBySuggestion(ctx context.Context, search string, artifactRecordMap ma
 		}
 	}
 	_, ollamaModel, prompt, _, _ := effectiveOllamaConfig(user)
-	skip, err := suggestionsNotToEnqueue(artifactIDs, ollamaModel, InputHash(prompt))
+	skip, err := suggestionsNotToEnqueue(artifactIDs, ollamaModel, suggestionPromptHash(prompt))
 	if err != nil {
 		return
 	}

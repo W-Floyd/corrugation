@@ -105,6 +105,13 @@ func DeleteArtifactFromDB(ctx context.Context, ID uint) (err error) {
 		err = huma.Error500InternalServerError(errorMoreArtifactsThanExpected)
 		return
 	}
+	if recordID := artifacts[0].RecordID; recordID != nil {
+		defer func() {
+			if err == nil {
+				refreshRecordSuggestion(ctx, *recordID)
+			}
+		}()
+	}
 	var n int
 
 	for _, a := range artifacts {

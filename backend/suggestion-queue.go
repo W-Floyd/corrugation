@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image/jpeg"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -230,9 +232,11 @@ func processSuggestionJob(jobID uint) {
 		}
 	}
 	_, _, currentPrompt, _, _ := effectiveOllamaConfig(jobUser)
-	promptHash := InputHash(currentPrompt)
+	promptHash := suggestionPromptHash(currentPrompt)
+	// A missing artifact hashes to "" here and fails in processArtifactSuggestionJob.
+	_, _, setHash, _ := suggestionPhotos(job.ArtifactID)
 	var existing []ArtifactSuggestion
-	db.Where("artifact_id = ? AND ollama_model = ? AND prompt_hash = ?", job.ArtifactID, job.OllamaModel, promptHash).
+	db.Where("artifact_id = ? AND ollama_model = ? AND prompt_hash = ? AND photo_set_hash = ?", job.ArtifactID, job.OllamaModel, promptHash, setHash).
 		Limit(1).Find(&existing)
 	if len(existing) > 0 {
 		// The text embedding can be missing (e.g. text model changed); rebuild it
@@ -303,7 +307,7 @@ func processArtifactSuggestionJob(artifactID uint, ollamaModel string, ctx conte
 		return nil
 	}
 
-	data, err := img.GetOriginalContents()
+	photos, targets, setHash, err := suggestionPhotos(img.ID)
 	if err != nil {
 		return err
 	}
@@ -311,21 +315,108 @@ func processArtifactSuggestionJob(artifactID uint, ollamaModel string, ctx conte
 	_, user, _, _ := UserFromContext(ctx)
 	addr, _, prompt, numCtx, imageMaxDim := effectiveOllamaConfig(user)
 
-	jpegData, err := toJPEG(*data, imageMaxDim)
+	images := make([][]byte, 0, len(photos))
+	for _, id := range photos {
+		photo, getErr := GetArtifactFromDB(id)
+		if getErr != nil {
+			return getErr
+		}
+		if photo.Data == nil {
+			continue
+		}
+		jpegData, jpegErr := toJPEG(*photo.Data, imageMaxDim)
+		if jpegErr != nil {
+			return jpegErr
+		}
+		images = append(images, jpegData)
+	}
+
+	fullPrompt := prompt
+	if len(images) > 1 {
+		fullPrompt += fmt.Sprintf(multiPhotoPromptSuffix, len(images))
+	}
+	suggestions, err := generateItemSuggestions(addr, ollamaModel, fullPrompt, numCtx, images...)
 	if err != nil {
 		return err
 	}
 
-	suggestions, err := generateItemSuggestions(addr, ollamaModel, prompt, numCtx, jpegData)
+	for _, id := range targets {
+		if err = saveSuggestionForPhotos(id, ollamaModel, suggestionPromptHash(prompt), setHash, suggestions); err != nil {
+			return err
+		}
+	}
+	return saveSuggestionTextEmbedding(targets, suggestions, ctx)
+}
+
+// Six photos show an item from several sides; at the default 512px each costs
+// ~330 qwen2.5vl tokens, so they fit a 4096 context beside the prompt.
+const maxSuggestionPhotos = 6
+
+// suggestionGeneration changes the hash of every prompt, so bumping it marks
+// all stored suggestions stale. Bump it when a change the prompt text doesn't
+// show (Ollama options, multiPhotoPromptSuffix) should reach old suggestions.
+// 2: repeat_penalty 1.3 → 1.1, which had left quantities like 1024583697.
+const suggestionGeneration = "2"
+
+func suggestionPromptHash(prompt string) string {
+	return InputHash(suggestionGeneration + "\x00" + prompt)
+}
+
+// Some photos of an item show only its bag or box; without the packaging
+// clause, qwen2.5vl:3b named the bag ("Silver-colored electronic module")
+// instead of the amplifier board inside it.
+const multiPhotoPromptSuffix = "\n\nThese %d photos show the same single item. Some may show only its packaging, a label or another angle. " +
+	"Name and describe the item itself: if a photo shows it inside packaging, name what is inside, not the bag or box around it. " +
+	"Base the name on the most specific identification any one photo supports; use text on packaging or labels for brand, model and specifications. " +
+	"Count the item once, not once per photo."
+
+// suggestionPhotos returns the photos a suggestion for artifactID is made from
+// (the first maxSuggestionPhotos of its record's), every artifact the
+// suggestion applies to (all the record's photos), and a hash naming the photo
+// set: "" for a lone photo, so single-photo suggestions never go stale.
+func suggestionPhotos(artifactID uint) (photos, targets []uint, setHash string, err error) {
+	var a Artifact
+	if err = db.Select("id", "record_id").First(&a, artifactID).Error; err != nil {
+		return
+	}
+	if a.RecordID == nil {
+		return []uint{artifactID}, []uint{artifactID}, "", nil
+	}
+	var siblings []Artifact
+	if err = db.Select("id", "content_type", "original_filename").
+		Where("record_id = ?", *a.RecordID).Order("id").Find(&siblings).Error; err != nil {
+		return
+	}
+	for _, sib := range siblings {
+		if iface, ifErr := sib.GetInterface(); ifErr == nil {
+			if _, ok := iface.(*Image); ok {
+				targets = append(targets, sib.ID)
+			}
+		}
+	}
+	if !slices.Contains(targets, artifactID) {
+		targets = append(targets, artifactID)
+	}
+	photos = targets[:min(len(targets), maxSuggestionPhotos)]
+	if len(photos) > 1 {
+		setHash = InputHash(fmt.Sprint(photos))
+	}
+	return
+}
+
+// refreshRecordSuggestion queues a suggestion over the record's current photos,
+// after photos are added or removed.
+func refreshRecordSuggestion(ctx context.Context, recordID uint) {
+	username, user, userID, err := UserFromContext(ctx)
 	if err != nil {
-		return err
+		return
 	}
-
-	if err = saveSuggestion(artifactID, ollamaModel, InputHash(prompt), suggestions); err != nil {
-		return err
+	var ids []uint
+	if err = db.Model(&Artifact{}).Where("record_id = ?", recordID).Order("id").Limit(1).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+		return
 	}
-
-	return saveSuggestionTextEmbedding(artifactID, suggestions, ctx)
+	_, model, _, _, _ := effectiveOllamaConfig(user)
+	EnqueueSuggestionJob(ids[0], userID, username, model, "photos")
 }
 
 // ensureSuggestionTextEmbedding embeds s only if the artifact has no text embedding for the current text model.
@@ -342,10 +433,10 @@ func ensureSuggestionTextEmbedding(artifactID uint, s ItemSuggestions, ctx conte
 	if n > 0 {
 		return nil
 	}
-	return saveSuggestionTextEmbedding(artifactID, s, ctx)
+	return saveSuggestionTextEmbedding([]uint{artifactID}, s, ctx)
 }
 
-func saveSuggestionTextEmbedding(artifactID uint, s ItemSuggestions, ctx context.Context) error {
+func saveSuggestionTextEmbedding(artifactIDs []uint, s ItemSuggestions, ctx context.Context) error {
 	text := s.Name
 	if s.Description != "" {
 		if text != "" {
@@ -362,15 +453,17 @@ func saveSuggestionTextEmbedding(artifactID uint, s ItemSuggestions, ctx context
 		return err
 	}
 	textModel, _, _, _ := effectiveInfinityConfig(user)
-	maxDims := effectiveMaxEmbeddingDimensions(user)
 
 	vec, fullInput, err := GenerateTextDocumentEmbeddingsCtx(ctx, text)
 	if err != nil {
 		return err
 	}
-	_ = maxDims // dimensions are encoded in the stored vec length; saveEmbedding handles it
-
-	return saveEmbedding(nil, &artifactID, vec, textModel, fullInput)
+	for _, id := range artifactIDs {
+		if err = saveEmbedding(nil, &id, vec, textModel, fullInput); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func backfillArtifactSuggestions() error {
@@ -379,7 +472,7 @@ func backfillArtifactSuggestions() error {
 		Log.Warn("ollama not configured, skipping suggestion backfill")
 		return nil
 	}
-	promptHash := InputHash(prompt)
+	promptHash := suggestionPromptHash(prompt)
 
 	type artifactRow struct {
 		ID      uint
@@ -397,6 +490,18 @@ func backfillArtifactSuggestions() error {
 	if err != nil {
 		Log.Errorw("backfill: failed to fetch artifacts for suggestions", "error", err)
 		return err
+	}
+	stale, err := staleRecordSuggestions(model, promptHash)
+	if err != nil {
+		Log.Errorw("backfill: failed to find suggestions with outdated photos", "error", err)
+		return err
+	}
+	if len(stale) > 0 {
+		var rows []artifactRow
+		if err = db.Model(&Artifact{}).Select("id, owner_id").Where("id IN ?", stale).Scan(&rows).Error; err != nil {
+			return err
+		}
+		artifacts = append(artifacts, rows...)
 	}
 
 	// Load usernames for owner IDs
@@ -442,9 +547,41 @@ func SuggestionBackfillCount(model string) (int64, error) {
 	var count int64
 	err := db.Model(&Artifact{}).
 		Where("record_id IS NOT NULL").
-		Where("id NOT IN (SELECT artifact_id FROM artifact_suggestions WHERE ollama_model = ? AND prompt_hash = ?)", model, InputHash(prompt)).
+		Where("id NOT IN (SELECT artifact_id FROM artifact_suggestions WHERE ollama_model = ? AND prompt_hash = ?)", model, suggestionPromptHash(prompt)).
 		Where("id NOT IN (SELECT small_preview_id FROM artifacts WHERE small_preview_id IS NOT NULL)").
 		Where("id NOT IN (SELECT large_preview_id FROM artifacts WHERE large_preview_id IS NOT NULL)").
 		Count(&count).Error
-	return count, err
+	if err != nil {
+		return count, err
+	}
+	stale, err := staleRecordSuggestions(model, suggestionPromptHash(prompt))
+	return count + int64(len(stale)), err
+}
+
+// staleRecordSuggestions returns, per record with several photos, its first
+// artifact if that artifact's suggestion was made from a different photo set.
+// Artifacts with no suggestion at all are left to the main backfill query.
+func staleRecordSuggestions(model, promptHash string) (artifactIDs []uint, err error) {
+	var firstIDs []uint
+	if err = db.Model(&Artifact{}).Select("MIN(id)").
+		Where("record_id IS NOT NULL AND record_id IN (SELECT id FROM records)").
+		Group("record_id").Having("COUNT(*) > 1").Pluck("MIN(id)", &firstIDs).Error; err != nil || len(firstIDs) == 0 {
+		return
+	}
+	var stored []ArtifactSuggestion
+	if err = db.Select("artifact_id", "photo_set_hash").
+		Where("artifact_id IN ? AND ollama_model = ? AND prompt_hash = ?", firstIDs, model, promptHash).
+		Find(&stored).Error; err != nil {
+		return
+	}
+	for _, sug := range stored {
+		_, _, setHash, photosErr := suggestionPhotos(sug.ArtifactID)
+		if photosErr != nil {
+			return nil, photosErr
+		}
+		if sug.PhotoSetHash != setHash {
+			artifactIDs = append(artifactIDs, sug.ArtifactID)
+		}
+	}
+	return
 }

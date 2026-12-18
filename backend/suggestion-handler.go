@@ -31,7 +31,7 @@ func GetArtifactSuggestionHandler(ctx context.Context, input *struct {
 	username, user, userID, _ := UserFromContext(ctx)
 	_, ollamaModel, currentPrompt, _, _ := effectiveOllamaConfig(user)
 	textModel, _, _, _ := effectiveInfinityConfig(user)
-	currentPromptHash := InputHash(currentPrompt)
+	currentPromptHash := suggestionPromptHash(currentPrompt)
 
 	s, err := GetArtifactSuggestion(input.ID, ollamaModel)
 	if err != nil {
@@ -44,8 +44,12 @@ func GetArtifactSuggestionHandler(ctx context.Context, input *struct {
 		return
 	}
 
-	// Check staleness: prompt changed or text embedding missing.
-	stale := s.PromptHash != currentPromptHash
+	// Check staleness: prompt or the record's photos changed, or text embedding missing.
+	_, _, setHash, err := suggestionPhotos(input.ID)
+	if err != nil {
+		return
+	}
+	stale := s.PromptHash != currentPromptHash || s.PhotoSetHash != setHash
 	if !stale {
 		var embCount int64
 		db.Model(&Embedding{}).

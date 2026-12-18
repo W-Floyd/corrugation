@@ -207,6 +207,9 @@ func CreateRecord(ctx context.Context, input *struct {
 
 	textModel, _, _, _ := effectiveInfinityConfig(user)
 	EnqueueEmbeddingJob(JobTypeRecord, record.ID, userID, username, textModel, "store", effectiveMaxEmbeddingDimensions(user))
+	if len(record.Artifacts) > 1 {
+		refreshRecordSuggestion(ctx, record.ID)
+	}
 	err = nil
 	broadcastRecordChange(ctx)
 	output = &RecordOutput{
@@ -378,6 +381,7 @@ func PatchRecord(ctx context.Context, input *struct {
 			return
 		}
 		r.Artifacts = artifacts
+		refreshRecordSuggestion(ctx, r.ID)
 	}
 
 	// Perform the partial update
