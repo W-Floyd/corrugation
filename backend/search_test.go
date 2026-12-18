@@ -590,6 +590,56 @@ func TestSrchImageSearchEndpoint(t *testing.T) {
 		}
 	})
 
+	t.Run("similar to record: best pair over all its photos, itself excluded", func(t *testing.T) {
+		similar := []struct {
+			name   string
+			photos []color.RGBA
+			want   func(a, b uint) []uint
+		}{
+			{"one matching photo", []color.RGBA{{255, 0, 0, 255}}, func(a, b uint) []uint { return []uint{a} }},
+			{"matches through its second photo", []color.RGBA{{0, 0, 255, 255}, {0, 255, 0, 255}}, func(a, b uint) []uint { return []uint{b} }},
+			{"each photo matches a different record", []color.RGBA{{255, 0, 0, 255}, {0, 255, 0, 255}}, func(a, b uint) []uint { return []uint{a, b} }},
+			{"no photo matches", []color.RGBA{{0, 0, 255, 255}}, func(a, b uint) []uint { return nil }},
+		}
+		for _, tc := range similar {
+			t.Run(tc.name, func(t *testing.T) {
+				api, a, b := setup(t)
+				src := srchRecord(t, "source", nil)
+				for _, c := range tc.photos {
+					srchArtifact(t, src, c)
+				}
+				if resp := api.Get(fmt.Sprintf("/api/record/%d/similar", src)); resp.Code != http.StatusMultiStatus {
+					t.Fatalf("unembedded source: status %d, want 207", resp.Code)
+				}
+				srchRunJobs(t)
+				resp := api.Get(fmt.Sprintf("/api/record/%d/similar", src))
+				if resp.Code != http.StatusOK {
+					t.Fatalf("status %d: %s", resp.Code, resp.Body.String())
+				}
+				got := srchIDs(srchRecords(t, resp))
+				slices.Sort(got)
+				if want := tc.want(a, b); !slices.Equal(got, want) {
+					t.Fatalf("got %v, want %v", got, want)
+				}
+			})
+		}
+	})
+
+	t.Run("similar to unknown record is 404", func(t *testing.T) {
+		api, _, _ := setup(t)
+		if resp := api.Get("/api/record/9999/similar"); resp.Code != http.StatusNotFound {
+			t.Fatalf("status %d, want 404", resp.Code)
+		}
+	})
+
+	t.Run("soft-deleted record is not returned", func(t *testing.T) {
+		api, a, _ := setup(t)
+		db.Delete(&Record{}, a)
+		if rs := srchRecords(t, srchUpload(api, "q.png", srchPNG(color.RGBA{255, 0, 0, 255}))); len(rs) != 0 {
+			t.Fatalf("got %v", srchIDs(rs))
+		}
+	})
+
 	t.Run("scoped to the caller's records", func(t *testing.T) {
 		_, a, b := setup(t)
 		u1, u2 := User{Username: "u1"}, User{Username: "u2"}

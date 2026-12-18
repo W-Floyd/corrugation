@@ -2,6 +2,7 @@ package backend
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"image"
@@ -97,51 +98,88 @@ func generateImageEmbeddingFromBytes(user *User, imageData []byte) ([]float64, e
 // GetRecordsWithImageSimilarity retrieves records with their image similarity scores
 // Returns a list of RecordResponse objects with SearchConfidenceImage set
 func GetRecordsWithImageSimilarity(ctx context.Context, imageData []byte) (results []Record, err error) {
-	// Get current user
 	_, user, userID, err := UserFromContext(ctx)
 	if err != nil {
 		Log.Error(err)
 		return
 	}
 
-	// Generate image embedding from uploaded image
 	imageEmbeddings, err := generateImageEmbeddingFromBytes(user, imageData)
 	if err != nil {
 		Log.Error(err)
 		return
 	}
-	// Get record image embeddings from database, scoped by user
+	_, imageModel, _, _ := effectiveInfinityConfig(user)
+	return recordsMatchingImages(userID, imageModel, []Embeddings{imageEmbeddings}, 0)
+}
+
+// recordsMatchingImages scores each record by its best photo against the best
+// of queries, all of which must share one dimension. excludeRecordID 0 excludes nothing.
+func recordsMatchingImages(userID *uint, imageModel string, queries []Embeddings, excludeRecordID uint) (results []Record, err error) {
+	if len(queries) == 0 {
+		return
+	}
+	dims := len(queries[0])
+
 	var recordEmbeddings []struct {
-		Record        `gorm:"embedded"`
+		RecordID      uint   `gorm:"column:record_id"`
 		EmbeddingID   uint   `gorm:"column:embedding_id"`
 		EmbeddingHash string `gorm:"column:embedding_hash"`
 	}
-
-	_, imageModel, _, _ := effectiveInfinityConfig(user)
-
 	q := db.Table("embeddings").
-		Select("records.*, embeddings.id as embedding_id, embeddings.hash as embedding_hash").
+		Select("artifacts.record_id, embeddings.id as embedding_id, embeddings.hash as embedding_hash").
 		Joins("JOIN artifacts ON artifacts.id = embeddings.artifact_id").
 		Joins("JOIN records ON records.id = artifacts.record_id").
-		Where("embeddings.embed_model = ? AND embeddings.dimensions = ?", imageModel, len(imageEmbeddings))
-
+		Where("embeddings.embed_model = ? AND embeddings.dimensions = ?", imageModel, dims).
+		Where("embeddings.deleted_at IS NULL AND artifacts.deleted_at IS NULL AND records.deleted_at IS NULL").
+		Where("records.id != ?", excludeRecordID)
 	if userID != nil {
 		q = q.Where("records.owner_id = ?", userID)
 	}
-
 	if err = q.Find(&recordEmbeddings).Error; err != nil {
 		Log.Error(err)
 		return
 	}
 
-	ids := []uint{}
-
-	for _, r := range recordEmbeddings {
-		ids = append(ids, r.Record.ID)
+	rows := make([]Embedding, len(recordEmbeddings))
+	for i, r := range recordEmbeddings {
+		rows[i] = Embedding{EmbedModel: imageModel, Dimensions: uint(dims), Hash: r.EmbeddingHash}
+		rows[i].ID = r.EmbeddingID
+	}
+	vecs, err := vectorsByRowID(rows)
+	if err != nil {
+		Log.Error(err)
+		return
 	}
 
-	records := []Record{}
-	records, err = gorm.G[Record](db).Where("id IN ?", ids).
+	// A record can match through several artifacts and queries; keep its best score.
+	best := map[uint]float64{}
+	for _, r := range recordEmbeddings {
+		recordVec, ok := vecs[r.EmbeddingID]
+		if !ok {
+			continue
+		}
+		for _, query := range queries {
+			var score float64
+			score, err = compareEmbeddings(recordVec, query)
+			if err != nil {
+				Log.Error(err)
+				return
+			}
+			if prev, seen := best[r.RecordID]; score >= minimumImageToImageSearchConfidence && (!seen || score > prev) {
+				best[r.RecordID] = score
+			}
+		}
+	}
+	if len(best) == 0 {
+		return
+	}
+
+	ids := make([]uint, 0, len(best))
+	for id := range best {
+		ids = append(ids, id)
+	}
+	results, err = gorm.G[Record](db).Where("id IN ?", ids).
 		Preload("Artifacts",
 			func(db gorm.PreloadBuilder) error {
 				db.Select("id", "record_id")
@@ -152,67 +190,79 @@ func GetRecordsWithImageSimilarity(ctx context.Context, imageData []byte) (resul
 		Log.Error(err)
 		return
 	}
-
-	recordMap := map[uint]*Record{}
-
-	for _, r := range records {
-		recordMap[r.ID] = &r
+	for i := range results {
+		score := best[results[i].ID]
+		results[i].SearchConfidenceImage = &score
 	}
+	slices.SortFunc(results, func(a, b Record) int {
+		return cmp.Compare(*b.SearchConfidenceImage, *a.SearchConfidenceImage)
+	})
+	return
+}
 
-	rows := make([]Embedding, len(recordEmbeddings))
-	for i, r := range recordEmbeddings {
-		rows[i] = Embedding{EmbedModel: imageModel, Dimensions: uint(len(imageEmbeddings)), Hash: r.EmbeddingHash}
-		rows[i].ID = r.EmbeddingID
-	}
-	vecs, err := vectorsByRowID(rows)
+// SearchSimilarToRecordOperation defines GET /api/record/{id}/similar
+var SearchSimilarToRecordOperation = huma.Operation{
+	Method:      http.MethodGet,
+	Path:        "/api/record/{id}/similar",
+	Metadata:    map[string]any{readOnlySafe: true},
+	Summary:     "Find records whose photos resemble this record's photos",
+	Description: `Compares every stored image embedding of the record against every other record's, scoring each record by its best pair. Responds 207 with no results while the record's photos are still being embedded.`,
+}
+
+func SearchSimilarToRecordHandler(ctx context.Context, input *struct {
+	ID uint `path:"id"`
+}) (output *RecordsOutput, err error) {
+	_, user, userID, err := UserFromContext(ctx)
 	if err != nil {
-		Log.Error(err)
 		return
 	}
-
-	resultIdx := map[uint]int{}
-	for _, r := range recordEmbeddings {
-		recordVec, ok := vecs[r.EmbeddingID]
-		if !ok {
-			continue
-		}
-		var score float64
-		score, err = compareEmbeddings(recordVec, imageEmbeddings)
-		if err != nil {
-			Log.Error(err)
-			return
-		}
-		if score < minimumImageToImageSearchConfidence {
-			continue
-		}
-		// A record can match through several artifacts; keep its best score.
-		if i, ok := resultIdx[r.ID]; ok {
-			if score > *results[i].SearchConfidenceImage {
-				results[i].SearchConfidenceImage = &score
-			}
-			continue
-		}
-		record := *recordMap[r.ID]
-		record.SearchConfidenceImage = &score
-		resultIdx[r.ID] = len(results)
-		results = append(results, record)
+	rq := gorm.G[Record](db).Where("id = ?", input.ID)
+	if userID != nil {
+		rq = rq.Where("owner_id = ?", *userID)
+	}
+	records, err := rq.Preload("Artifacts", func(db gorm.PreloadBuilder) error {
+		db.Select("id", "record_id")
+		return nil
+	}).Find(dbCtx)
+	if err != nil {
+		return
+	}
+	if len(records) == 0 {
+		return nil, huma.Error404NotFound("record not found")
 	}
 
-	slices.SortFunc(results, func(a, b Record) int {
-		if a.SearchConfidenceImage == nil {
-			return 1
+	artifactRecordMap := map[uint]*uint{}
+	for _, a := range records[0].Artifacts {
+		artifactRecordMap[a.ID] = &records[0].ID
+	}
+	var dims uint
+	if maxDims := effectiveMaxEmbeddingDimensions(user); maxDims != nil {
+		dims = *maxDims
+	}
+	// Enqueues jobs for any photo not embedded yet.
+	stored, partial, err := GetArtifactEmbeddings(ctx, artifactRecordMap, dims)
+	if err != nil {
+		return
+	}
+	// Without a configured cap, stored vectors may differ in length; use the most common.
+	byDims := map[int][]Embeddings{}
+	var queries []Embeddings
+	for _, e := range stored {
+		n := len(e.embedding)
+		byDims[n] = append(byDims[n], e.embedding)
+		if len(byDims[n]) > len(queries) {
+			queries = byDims[n]
 		}
-		if b.SearchConfidenceImage == nil {
-			return -1
-		}
-		if *a.SearchConfidenceImage > *b.SearchConfidenceImage {
-			return -1
-		}
-		if *a.SearchConfidenceImage < *b.SearchConfidenceImage {
-			return 1
-		}
-		return 0
-	})
+	}
 
-	return
+	_, imageModel, _, _ := effectiveInfinityConfig(user)
+	results, err := recordsMatchingImages(userID, imageModel, queries, input.ID)
+	if err != nil {
+		return nil, huma.Error500InternalServerError("search failed", err)
+	}
+	status := http.StatusOK
+	if partial {
+		status = http.StatusMultiStatus
+	}
+	return &RecordsOutput{Status: status, Body: results}, nil
 }

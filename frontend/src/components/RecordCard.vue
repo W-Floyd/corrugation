@@ -512,28 +512,17 @@ const handleQuickCaptureCallback = async (files: File[]): Promise<void> => {
 };
 
 const handleSearchByImage = async (): Promise<void> => {
-  if (!props.appRecord.Artifacts || props.appRecord.Artifacts.length === 0)
-    return;
-
+  if (!props.appRecord.Artifacts?.length) return;
   try {
-    const artifactId = props.appRecord.Artifacts?.[0]?.ID;
-    if (!artifactId) return;
-    const response = await fetch(`/api/artifact/${artifactId}`);
-    const artifactFile = await response.blob();
-    const file = new File([artifactFile], `artifact-${artifactId}.jpg`, {
-      type: "image/jpeg",
-    });
-
-    await recordsStore.searchByImage(file);
-
-    if (recordsStore.apiSearchResults.length > 0) {
-      const message = `Found ${recordsStore.apiSearchResults.length} similar record(s)`;
-      toastsStore.add(message, "info");
-      console.log("Similar records:", recordsStore.apiSearchResults);
-      console.log("Partial:", recordsStore.apiSearchResultsPartial);
-    } else {
-      toastsStore.add("No similar records found", "info");
-    }
+    await recordsStore.searchSimilarRecords(props.appRecord.ID);
+    const n = recordsStore.apiSearchResults.length;
+    if (n > 0) toastsStore.add(`Found ${n} similar record(s)`, "info");
+    else if (recordsStore.apiSearchResultsPartial)
+      toastsStore.add(
+        "Photos are still being indexed; try again shortly",
+        "info",
+      );
+    else toastsStore.add("No similar records found", "info");
   } catch (error) {
     console.error("Image search failed:", error);
     toastsStore.add("Failed to search for similar records");

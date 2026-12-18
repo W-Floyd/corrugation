@@ -285,7 +285,17 @@ export const useRecordsStore = defineStore("records", () => {
   // Bumped by every search; a response whose seq is stale is dropped.
   let searchSeq = 0;
 
-  async function searchByImage(file: File): Promise<void> {
+  function searchByImage(file: File): Promise<void> {
+    return runImageSearch(() => api.searchByImage(file));
+  }
+
+  function searchSimilarRecords(recordId: number): Promise<void> {
+    return runImageSearch(() => api.searchSimilarRecords(recordId));
+  }
+
+  async function runImageSearch(
+    fetch: () => ReturnType<typeof api.searchByImage>,
+  ): Promise<void> {
     const seq = ++searchSeq;
     try {
       // Set a placeholder search term to trigger display of image search results
@@ -297,7 +307,7 @@ export const useRecordsStore = defineStore("records", () => {
       apiSearchResults.value = [];
       apiSearchResultsPartial.value = false;
       apiSearchScores.value = {};
-      const { results, partial } = await api.searchByImage(file);
+      const { results, partial } = await fetch();
       if (seq !== searchSeq) return;
       apiSearchResults.value = results.map((r) => r.record);
       // Store image scores for display on cards
@@ -569,6 +579,7 @@ export const useRecordsStore = defineStore("records", () => {
     connectWS,
     setCurrentRecord,
     searchByImage,
+    searchSimilarRecords,
     readname,
     hasChildren,
     listChildLocations,

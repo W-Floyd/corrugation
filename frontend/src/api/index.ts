@@ -3,6 +3,54 @@ import router from "../router";
 import { useAuthStore } from "../stores/auth";
 import { useToastsStore } from "../stores/toasts";
 
+// CLIP resizes to a 224px short side anyway; 512 keeps the embedding within
+// ~0.02 cosine of the full-size image's while cutting upload and embed time.
+const IMAGE_SEARCH_SHORT_SIDE = 512;
+
+// Falls back to the original file if the browser can't decode it, so the
+// backend still reports the invalid image.
+async function shrinkForImageSearch(file: File): Promise<File> {
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    return file;
+  }
+  try {
+    const scale =
+      IMAGE_SEARCH_SHORT_SIDE / Math.min(bitmap.width, bitmap.height);
+    if (scale >= 1) return file;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.85),
+    );
+    return blob ? new File([blob], "search.jpg", { type: "image/jpeg" }) : file;
+  } finally {
+    bitmap.close();
+  }
+}
+
+// 207 means some photos were still being embedded.
+async function imageSearchResults(response: Response): Promise<{
+  results: { record: BackendRecord; imageScore?: number }[];
+  partial: boolean;
+}> {
+  const records: BackendRecord[] = await response.json();
+  return {
+    partial: response.status === 207,
+    results: records.map((r) => ({
+      record: r,
+      imageScore: r.SearchConfidenceImage,
+    })),
+  };
+}
+
 export async function apiFetch(
   url: string,
   options: RequestInit = {},
@@ -189,21 +237,19 @@ export const api = {
     partial: boolean;
   }> {
     const formData = new FormData();
-    formData.append("file", file);
-    const response = await apiFetch("/api/search/image", {
-      method: "POST",
-      body: formData,
-    });
-    const partial = response.status === 207;
-    const records: BackendRecord[] = await response.json();
-    return {
-      partial,
-      results: records.map((r) => ({
-        record: r as BackendRecord,
-        imageScore: r.SearchConfidenceImage,
-        textScore: r.SearchConfidenceText,
-      })),
-    };
+    formData.append("file", await shrinkForImageSearch(file));
+    return imageSearchResults(
+      await apiFetch("/api/search/image", { method: "POST", body: formData }),
+    );
+  },
+
+  async searchSimilarRecords(recordId: number): Promise<{
+    results: { record: BackendRecord; imageScore?: number }[];
+    partial: boolean;
+  }> {
+    return imageSearchResults(
+      await apiFetch(`/api/record/${recordId}/similar`),
+    );
   },
 
   async uploadArtifact(file: File): Promise<number> {
