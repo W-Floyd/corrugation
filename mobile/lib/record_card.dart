@@ -25,6 +25,7 @@ class RecordCard extends StatelessWidget {
     this.suggested,
     this.suggesting = false,
     this.selected = false,
+    this.target = false,
     required this.onTap,
     required this.onDetails,
   });
@@ -41,6 +42,9 @@ class RecordCard extends StatelessWidget {
   /// Where it is, for search results.
   final String? path;
   final bool selected;
+
+  /// Something is being held over it, to drop.
+  final bool target;
 
   /// The AI's name for it, standing in for a missing one.
   final String? suggested;
@@ -77,9 +81,12 @@ class RecordCard extends StatelessWidget {
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
+      color: target ? colors.tertiaryContainer : null,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: selected
+        side: target
+            ? BorderSide(color: colors.tertiary, width: 3)
+            : selected
             ? BorderSide(color: colors.primary, width: 3)
             : BorderSide(color: colors.outlineVariant),
       ),

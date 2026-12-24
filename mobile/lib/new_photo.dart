@@ -47,6 +47,16 @@ Future<List<NewPhoto>> lostPhotos() async {
   return Future.wait([for (final f in lost.files ?? <XFile>[]) _read(f)]);
 }
 
+Future<List<NewPhoto>> readPhotos(Iterable<XFile> files) =>
+    Future.wait(files.map(_read));
+
+/// Whether a file is a photo the server could take. Not every system gives its [type].
+bool isPhoto(String name, String? type) => (type ?? '').isEmpty
+    ? const {
+        'jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif', //
+      }.contains(name.split('.').last.toLowerCase())
+    : type!.startsWith('image/') && !type.startsWith('image/svg');
+
 Future<NewPhoto> _read(XFile file) async =>
     NewPhoto(await file.readAsBytes(), file.name, type: file.mimeType);
 

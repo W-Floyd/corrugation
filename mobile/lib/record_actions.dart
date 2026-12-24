@@ -83,21 +83,29 @@ class RecordActions {
 
   Future<void> addPhoto(Record record) async {
     final photo = await _photo(takePhoto);
-    if (photo == null) return;
-    await _attempt('add the photo', () async {
-      final id = await photo.upload(_api);
+    if (photo != null) await addPhotos(record, [photo]);
+  }
+
+  Future<void> addPhotos(Record record, List<NewPhoto> photos) {
+    final what = photos.length == 1 ? 'photo' : '${photos.length} photos';
+    return _attempt('add the $what', () async {
+      final ids = [for (final p in photos) await p.upload(_api)];
       final now = _inventory[record.id] ?? record;
-      await _api.setPhotos(record.id, [...now.photos, id]);
+      await _api.setPhotos(record.id, {...now.photos, ...ids}.toList());
       await store.reload();
-      _say('Photo added to ${now.name}');
+      _say('${photos.length == 1 ? 'Photo' : what} added to ${now.name}');
     });
   }
 
   Future<void> move(Record record) async {
     final now = _inventory[record.id] ?? record;
     final to = await _push<int>(MovePage(record: now, inventory: _inventory));
-    if (to != null) await _move(now, to, undo: now.parentId ?? 0);
+    if (to != null) await moveInto(now, to);
   }
+
+  /// 0 is the top level.
+  Future<void> moveInto(Record record, int to) =>
+      _move(record, to, undo: (_inventory[record.id] ?? record).parentId ?? 0);
 
   Future<void> _move(Record record, int to, {int? undo}) =>
       _attempt('move ${record.name}', () async {

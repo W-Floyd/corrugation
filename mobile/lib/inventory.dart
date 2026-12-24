@@ -213,6 +213,12 @@ class Inventory {
       ref.trim().isNotEmpty &&
       _byId.values.any((r) => r.id != except && r.ref == ref.trim());
 
+  /// Whether [r] can be moved into [id], which it isn't in already; 0 is the top level.
+  bool canHold(int id, Record r) =>
+      id != r.id &&
+      id != (_byId[r.id]?.parentId ?? 0) &&
+      !containersOf(id).any((c) => c.id == r.id);
+
   /// Where [r] could be moved: anywhere but into itself. Containers come first, or, when
   /// searching, an exact reference number or ID, then title matches.
   List<Record> homesFor(Record r, [String query = '']) {

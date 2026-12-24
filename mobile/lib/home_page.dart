@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import 'api.dart';
@@ -14,9 +15,11 @@ import 'labels_page.dart';
 import 'place.dart';
 import 'platform.dart';
 import 'new_photo.dart';
+import 'photo_drop.dart';
 import 'record_actions.dart';
 import 'record_card.dart';
 import 'record_details.dart';
+import 'record_drag.dart';
 import 'record_search.dart';
 import 'record_store.dart';
 import 'session.dart';
@@ -103,6 +106,15 @@ class _HomePageState extends State<HomePage> {
   int? _shown;
   int _columns = 1;
 
+  /// Photos are being held over the page, or over one record in it.
+  bool _dropping = false;
+  Record? _dropOnto;
+
+  /// A record is being dragged.
+  bool _dragging = false;
+  Offset _dragAt = Offset.zero;
+  EdgeDraggingAutoScroller? _autoScroll;
+
   AppRouter get _router => widget.router;
   String get _query => _router.query['q'] ?? '';
 
@@ -157,6 +169,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _autoScroll?.stopAutoScroll();
     _router.removeListener(_follow);
     widget.session.removeListener(_followAddress);
     _lifecycle.dispose();
@@ -469,6 +482,56 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// The record showing at a point on the screen.
+  Record? _recordAt(Offset at) {
+    final hit = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(hit, at, View.of(context).viewId);
+    return hit.path
+        .map((e) => e.target)
+        .whereType<RenderMetaData>()
+        .map((t) => t.metaData)
+        .whereType<Record>()
+        .firstOrNull;
+  }
+
+  void _onPhotosOver(Offset? at) {
+    final onto = at == null ? null : _recordAt(at);
+    if (_dropping == (at != null) && onto?.id == _dropOnto?.id) return;
+    setState(() {
+      _dropping = at != null;
+      _dropOnto = onto;
+    });
+  }
+
+  void _onPhotos(List<NewPhoto> photos, Offset at) {
+    final onto = _recordAt(at);
+    onto == null
+        ? _actions.add(_place.id, photos: photos)
+        : _actions.addPhotos(onto, photos);
+  }
+
+  /// Scrolls while a record is dragged near the top or bottom.
+  void _onDragMove(PointerMoveEvent event) {
+    if (!_dragging) return;
+    final scroller = _autoScroll ??= EdgeDraggingAutoScroller(
+      _scroll.position.context as ScrollableState,
+      velocityScalar: 30,
+      onScrollViewScrolled: () => _autoScroll?.startAutoScrollIfNecessary(
+        Rect.fromCircle(center: _dragAt, radius: 48),
+      ),
+    );
+    _dragAt = event.position;
+    scroller.startAutoScrollIfNecessary(
+      Rect.fromCircle(center: _dragAt, radius: 48),
+    );
+  }
+
+  void _onDragEnd() {
+    _dragging = false;
+    _autoScroll?.stopAutoScroll();
+    _autoScroll = null;
+  }
+
   /// Does what a click would, except that details beside the list give way to the photos.
   void _enter(Record r) {
     if (_store.inventory!.childrenOf(r.id).isNotEmpty) {
@@ -605,7 +668,19 @@ class _HomePageState extends State<HomePage> {
           node: _keys,
           autofocus: true,
           onKeyEvent: _onKey,
-          child: _wide ? _wideLayout(place) : _narrowLayout(place),
+          child: PhotoDrop(
+            enabled: _store.inventory != null,
+            onOver: _onPhotosOver,
+            onDrop: _onPhotos,
+            child: DropHint(
+              text: !_dropping
+                  ? null
+                  : _dropOnto == null
+                  ? 'New item in ${place.container?.name ?? 'World'}'
+                  : 'Add photos to ${_dropOnto!.name}',
+              child: _wide ? _wideLayout(place) : _narrowLayout(place),
+            ),
+          ),
         ),
       );
     },
@@ -689,8 +764,10 @@ class _HomePageState extends State<HomePage> {
             container,
           ],
         ],
+        inventory: _store.inventory,
         onOpen: _openContainer,
         onDetails: _showDetails,
+        onDrop: _actions.moveInto,
       ),
       ..._notices(place),
       Expanded(child: _body(place)),
@@ -720,17 +797,21 @@ class _HomePageState extends State<HomePage> {
         highlighted != null &&
         !_search.active &&
         inventory.childrenOf(record.id).isEmpty;
-    return DetailsPane(
-      key: ValueKey(record.id),
-      details: RecordDetails(
-        record: record,
-        inventory: inventory,
-        api: _store.api,
-        suggestion: _suggestions.of(record),
-        onAction: (action) => _actions.run(action, record),
-        onOpen: highlighted == null || inPlace ? null : _open,
-        strip: false,
-        contents: highlighted != null,
+    return MetaData(
+      metaData: record,
+      behavior: HitTestBehavior.opaque,
+      child: DetailsPane(
+        key: ValueKey(record.id),
+        details: RecordDetails(
+          record: record,
+          inventory: inventory,
+          api: _store.api,
+          suggestion: _suggestions.of(record),
+          onAction: (action) => _actions.run(action, record),
+          onOpen: highlighted == null || inPlace ? null : _open,
+          strip: false,
+          contents: highlighted != null,
+        ),
       ),
     );
   }
@@ -912,54 +993,73 @@ class _HomePageState extends State<HomePage> {
               MediaQuery.textScalerOf(context).scale(RecordCard.textHeight);
           _columns = columns;
           _reveal(records, height + _gap);
-          return CustomScrollView(
-            // Remembers how far down each list was, so each needs its own.
-            key: PageStorageKey(_listKey),
-            controller: _scroll,
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              if (records.isEmpty)
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Center(
-                    child: Text(_search.active ? 'No matches' : 'Empty'),
+          return Listener(
+            onPointerMove: _onDragMove,
+            onPointerUp: (_) => _onDragEnd(),
+            onPointerCancel: (_) => _onDragEnd(),
+            child: CustomScrollView(
+              // Remembers how far down each list was, so each needs its own.
+              key: PageStorageKey(_listKey),
+              controller: _scroll,
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                if (records.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                      child: Text(_search.active ? 'No matches' : 'Empty'),
+                    ),
+                  ),
+                SliverPadding(
+                  padding: const EdgeInsets.all(_gap),
+                  sliver: SliverGrid.builder(
+                    itemCount: records.length,
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: columns,
+                      mainAxisSpacing: _gap,
+                      crossAxisSpacing: _gap,
+                      mainAxisExtent: height,
+                    ),
+                    itemBuilder: (context, i) {
+                      final r = records[i];
+                      final inside = inventory.childrenOf(r.id).length;
+                      return MetaData(
+                        key: ValueKey(r.id),
+                        metaData: r,
+                        child: RecordTarget(
+                          id: r.id,
+                          inventory: inventory,
+                          onDrop: _actions.moveInto,
+                          builder: (context, over) => RecordDrag(
+                            record: r,
+                            onDragStarted: () => _dragging = true,
+                            child: RecordCard(
+                              target: over || r.id == _dropOnto?.id,
+                              record: r,
+                              api: _store.api,
+                              inside: inside,
+                              path: _search.active
+                                  ? pathOf(inventory.containersOf(r.id))
+                                  : null,
+                              selected: r.id == _cursor,
+                              suggested: _suggestions.nameFor(r),
+                              suggesting:
+                                  r.blank &&
+                                  r.photos.isNotEmpty &&
+                                  _suggestions.pending(r.photos.first),
+                              onTap: () => inside > 0
+                                  ? _openContainer(r.id)
+                                  : _showDetails(r),
+                              onDetails: () => _showDetails(r),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
-              SliverPadding(
-                padding: const EdgeInsets.all(_gap),
-                sliver: SliverGrid.builder(
-                  itemCount: records.length,
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: columns,
-                    mainAxisSpacing: _gap,
-                    crossAxisSpacing: _gap,
-                    mainAxisExtent: height,
-                  ),
-                  itemBuilder: (context, i) {
-                    final r = records[i];
-                    final inside = inventory.childrenOf(r.id).length;
-                    return RecordCard(
-                      key: ValueKey(r.id),
-                      record: r,
-                      api: _store.api,
-                      inside: inside,
-                      path: _search.active
-                          ? pathOf(inventory.containersOf(r.id))
-                          : null,
-                      selected: r.id == _cursor,
-                      suggested: _suggestions.nameFor(r),
-                      suggesting:
-                          r.blank &&
-                          r.photos.isNotEmpty &&
-                          _suggestions.pending(r.photos.first),
-                      onTap: () =>
-                          inside > 0 ? _openContainer(r.id) : _showDetails(r),
-                      onDetails: () => _showDetails(r),
-                    );
-                  },
-                ),
-              ),
-            ],
+              ],
+            ),
           );
         },
       ),
@@ -989,13 +1089,17 @@ class _HomePageState extends State<HomePage> {
 class _Breadcrumbs extends StatelessWidget {
   const _Breadcrumbs({
     required this.path,
+    required this.inventory,
     required this.onOpen,
     required this.onDetails,
+    required this.onDrop,
   });
 
   final List<Record> path;
+  final Inventory? inventory;
   final void Function(int id) onOpen;
   final void Function(Record) onDetails;
+  final void Function(Record, int into) onDrop;
 
   @override
   Widget build(BuildContext context) {
@@ -1015,6 +1119,7 @@ class _Breadcrumbs extends StatelessWidget {
                 child: Row(
                   children: [
                     _crumb(
+                      0,
                       'World',
                       here,
                       path.isEmpty ? null : () => onOpen(0),
@@ -1022,6 +1127,7 @@ class _Breadcrumbs extends StatelessWidget {
                     for (final (i, r) in path.indexed) ...[
                       const Icon(Icons.chevron_right, size: 18),
                       _crumb(
+                        r.id,
                         r.name,
                         here,
                         i == path.length - 1 ? null : () => onOpen(r.id),
@@ -1043,16 +1149,29 @@ class _Breadcrumbs extends StatelessWidget {
     );
   }
 
-  Widget _crumb(String name, Color color, VoidCallback? onPressed) =>
-      TextButton(
-        onPressed: onPressed,
-        style: TextButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          minimumSize: const Size(0, 40),
-          disabledForegroundColor: color,
-        ),
-        child: Text(name),
-      );
+  Widget _crumb(int id, String name, Color color, VoidCallback? onPressed) {
+    Widget button(BuildContext context, bool over) => TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        minimumSize: const Size(0, 40),
+        disabledForegroundColor: color,
+        backgroundColor: over
+            ? Theme.of(context).colorScheme.tertiaryContainer
+            : null,
+      ),
+      child: Text(name),
+    );
+    return switch (inventory) {
+      final inventory? => RecordTarget(
+        id: id,
+        inventory: inventory,
+        onDrop: onDrop,
+        builder: button,
+      ),
+      null => Builder(builder: (context) => button(context, false)),
+    };
+  }
 }
 
 class _Notice extends StatelessWidget {

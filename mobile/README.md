@@ -9,6 +9,9 @@ From 1000 pixels wide, details show beside the list. Everything works from the k
 existing site's keys: arrows and Enter to get around, `/` to search, and `?` or Ctrl/⌘+K for all the
 rest and to jump to an item. A key is defined once, as a `Command` in `home_page.dart`.
 
+With a mouse, drag an item onto another, or onto a name in the path above the list, to move it there.
+Drop photos on an item or its details to add them, or elsewhere to start a new item with them.
+
 On Android it also has **Find**, a camera view that names labelled boxes and rings the ones holding
 the item you search for, however deeply nested. An item's **Find with camera** starts it there.
 
