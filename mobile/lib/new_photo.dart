@@ -1,9 +1,12 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'api.dart';
+import 'platform.dart';
+import 'webcam.dart';
 
 /// A photo not on any record yet.
 class NewPhoto {
@@ -20,13 +23,21 @@ class NewPhoto {
       _uploaded ??= await api.uploadPhoto(bytes, name, type: type);
 }
 
-/// Elsewhere there is no camera, or only a file chooser in its place.
-bool get canTakePhoto =>
+/// Elsewhere there is no camera app, or only a file chooser in its place.
+bool get _hasCameraApp =>
     defaultTargetPlatform == TargetPlatform.android ||
     defaultTargetPlatform == TargetPlatform.iOS;
 
+bool get canTakePhoto => _hasCameraApp || hasWebcam;
+
 /// Null if none was taken.
-Future<NewPhoto?> takePhoto() async {
+Future<NewPhoto?> takePhoto(BuildContext context) async {
+  if (!_hasCameraApp) {
+    return Navigator.push<NewPhoto>(
+      context,
+      MaterialPageRoute(builder: (_) => WebcamPage(webcam: newWebcam())),
+    );
+  }
   final file = await ImagePicker().pickImage(source: ImageSource.camera);
   return file == null ? null : _read(file);
 }

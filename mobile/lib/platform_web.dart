@@ -7,6 +7,8 @@ import 'package:web/web.dart' as web;
 
 import 'place.dart';
 import 'session.dart';
+import 'webcam.dart';
+import 'webcam_web.dart';
 
 void initPlatform() => usePathUrlStrategy();
 
@@ -14,6 +16,11 @@ void initPlatform() => usePathUrlStrategy();
 Uri? get fixedServer => Uri.parse(web.window.location.origin);
 
 const canFindByCamera = false;
+
+/// Browsers only give out cameras over https, or on this computer.
+final hasWebcam = web.window.isSecureContext;
+
+Webcam newWebcam() => BrowserWebcam();
 
 const hasSiteView = false;
 

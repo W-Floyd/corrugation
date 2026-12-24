@@ -347,7 +347,7 @@ class _EditPageState extends State<EditPage> {
                                 if (canTakePhoto)
                                   OutlinedButton.icon(
                                     onPressed: () => _addPhotos(
-                                      () async => [?await takePhoto()],
+                                      () async => [?await takePhoto(context)],
                                     ),
                                     icon: const Icon(
                                       Icons.photo_camera_outlined,

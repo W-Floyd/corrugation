@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'place.dart';
 import 'session.dart';
 import 'site_page.dart';
+import 'webcam.dart';
 
 void initPlatform() {}
 
@@ -18,6 +19,11 @@ void initPlatform() {}
 Uri? get fixedServer => null;
 
 final canFindByCamera = Platform.isAndroid;
+
+/// Whether a photo can be taken without an app of the system's own.
+const hasWebcam = false;
+
+Webcam newWebcam() => throw UnsupportedError('Only in a browser');
 
 /// Whether the existing site can be shown, and signed in to, inside the app.
 final hasSiteView = Platform.isAndroid || Platform.isIOS || Platform.isMacOS;

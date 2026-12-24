@@ -65,7 +65,7 @@ class RecordActions {
 
   /// Makes a record of just a photo, to be described later or by the AI.
   Future<void> addFromPhoto(int parent) async {
-    final photo = await _photo(takePhoto);
+    final photo = await _photo(() => takePhoto(context));
     if (photo == null) return;
     await _attempt('add the photo', () async {
       final id = await _api.create(
@@ -82,7 +82,7 @@ class RecordActions {
   }
 
   Future<void> addPhoto(Record record) async {
-    final photo = await _photo(takePhoto);
+    final photo = await _photo(() => takePhoto(context));
     if (photo != null) await addPhotos(record, [photo]);
   }
 
@@ -182,7 +182,7 @@ class RecordActions {
           )
         : false;
     if (take == null) return;
-    final photo = await _photo(take ? takePhoto : choosePhoto);
+    final photo = await _photo(take ? () => takePhoto(context) : choosePhoto);
     if (photo == null) return;
     await _attempt('read the photo', () async {
       final small = await shrinkForSearch(photo.bytes);
