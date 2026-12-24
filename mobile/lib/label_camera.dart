@@ -47,6 +47,10 @@ class LabelCameraController {
     _channel?.invokeMethod<void>('zoom', zoom.value);
   }
 
+  /// Focuses for a while on a point of the view, in fractions of its size.
+  void focus(Offset at) =>
+      _channel?.invokeMethod<void>('focus', [at.dx, at.dy]);
+
   List<Uint8List> _sought = const [];
 
   /// Points out what looks like the thing in [photos]; none to stop.

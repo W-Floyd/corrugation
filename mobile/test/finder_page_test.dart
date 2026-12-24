@@ -22,11 +22,14 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   }
 
-  Future<void> start(WidgetTester tester, int target) async {
+  Future<void> start(
+    WidgetTester tester,
+    int target, {
+    bool camera = false,
+  }) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('flutter.baseflow.com/permissions/methods'),
-      // The camera, denied.
-      (_) async => {1: 0},
+      (_) async => {1: camera ? 1 : 0},
     );
     final session = Session(
       Uri.parse('https://box.example'),
@@ -171,5 +174,33 @@ void main() {
     expect(find.widgetWithText(SearchBar, 'Bell'), findsOneWidget);
     expect(find.widgetWithText(ListTile, 'Bell'), findsOneWidget);
     expect(find.text('#5'), findsNothing);
+  });
+
+  testWidgets('focuses where tapped, but not through its own controls', (
+    tester,
+  ) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final focused = <Object?>[];
+    messenger
+      ..setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (call) async => call.method == 'create' ? 0 : null,
+      )
+      ..setMockMethodCallHandler(
+        const MethodChannel('corrugation/label_camera/0'),
+        (call) async {
+          if (call.method == 'focus') focused.add(call.arguments);
+          return null;
+        },
+      );
+    await start(tester, 3, camera: true);
+    await tester.tapAt(const Offset(200, 450));
+    await tester.pump();
+    expect(focused, [
+      [0.25, 0.75],
+    ]);
+    await tester.tap(find.widgetWithText(ListTile, 'Iron'));
+    await tester.pump(const Duration(seconds: 2));
+    expect(focused, hasLength(1));
   });
 }

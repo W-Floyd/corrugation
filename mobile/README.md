@@ -48,10 +48,18 @@ is same-origin only.
   30 one-inch labels it read 3, ZXing 27.
 - When looking for one item that has photos, dashed circles mark up to three places that look like it
   (`LookAlike.kt`). They are guesses: tried on 29 items in clear bags and on shelves, they included
-  the right place for 18, and showed something for 4 in 10 items that weren't there. Containers are
+  the right place for 20, and showed something for about half of those that weren't there. Containers are
   found by QR only, as they tend to look the same.
-- That runs DINOv2 (Apache 2.0) on the phone, about 0.3 s a look on a Pixel 10 Pro. The build
+- What is small or far away barely shows in a look at the whole view, but usually as one of its best
+  guesses, so Find looks closer at those, wherever they are, and at each quarter for more guesses.
+  Colours that set the item apart suggest a place too, as the model all but ignores colour.
+  When that only just misses, it focuses there and looks closer still. A lantern about 1/14 as wide
+  as the view, put in 27 places on a Christmas tree, was found in all of them within ten looks; by
+  looks at the whole view alone, in none.
+- That runs DINOv2 (Apache 2.0) on the phone, 0.3 to 0.8 s a look on a Pixel 10 Pro. The build
   downloads the model, checked by hash.
+- What is out of focus is hard to recognise, and the camera prefers what is behind something small.
+  Tap to focus on something for 10 seconds, and have Find look there.
 - To work from further away, pinch to zoom or print bigger QR codes.
 
 ## Sign-in

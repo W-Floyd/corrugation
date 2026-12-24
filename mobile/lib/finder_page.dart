@@ -72,6 +72,9 @@ class _FinderPageState extends State<FinderPage>
   final _found = ValueNotifier(false);
   double _zoomStart = 1;
 
+  /// Where the camera was last told to focus.
+  ({Offset at, Key key})? _focus;
+
   @override
   void initState() {
     super.initState();
@@ -236,7 +239,13 @@ class _FinderPageState extends State<FinderPage>
     }
     final label = _tracker.hitTest(details.localPosition);
     final record = label == null ? null : _inventory?.resolve(label.link);
-    if (record != null) _showBox(record);
+    if (record != null) {
+      _showBox(record);
+    } else if (_cameraAllowed == true && _cameraError == null) {
+      final at = details.localPosition;
+      _camera.focus(Offset(at.dx / _view.width, at.dy / _view.height));
+      setState(() => _focus = (at: at, key: UniqueKey()));
+    }
   }
 
   Future<void> _showBox(Record box) async {
@@ -338,6 +347,7 @@ class _FinderPageState extends State<FinderPage>
               ),
             ),
           ),
+        if (_focus case (:final at, :final key)) _FocusRing(key: key, at: at),
         SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(12),
@@ -539,4 +549,35 @@ class _FinderPageState extends State<FinderPage>
       },
     );
   }
+}
+
+/// Shows where the camera is focusing, then fades.
+class _FocusRing extends StatelessWidget {
+  const _FocusRing({super.key, required this.at});
+
+  final Offset at;
+
+  static const _size = 72.0;
+
+  @override
+  Widget build(BuildContext context) => Positioned(
+    left: at.dx - _size / 2,
+    top: at.dy - _size / 2,
+    child: IgnorePointer(
+      child: TweenAnimationBuilder(
+        tween: Tween(begin: 1.0, end: 0.0),
+        duration: const Duration(milliseconds: 1200),
+        curve: Curves.easeInQuint,
+        builder: (context, left, child) => Opacity(opacity: left, child: child),
+        child: Container(
+          width: _size,
+          height: _size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 2),
+          ),
+        ),
+      ),
+    ),
+  );
 }

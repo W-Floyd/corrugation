@@ -15,6 +15,7 @@ import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
@@ -32,6 +33,7 @@ import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class LabelCameraFactory(
@@ -67,9 +69,10 @@ class LabelCamera(
     @Volatile private var scannedAt = 0L
     @Volatile private var scanMs = 0L
 
-    private val lookAlike = LookAlikeCamera(activity) { problem ->
+    private val lookAlike = LookAlikeCamera(activity, ::refocus) { problem ->
         view.post { if (!disposed) channel.invokeMethod("lookError", problem) }
     }
+    private var tappedAt = 0L
 
     /** Which lens is in use, and how it is set. */
     @Volatile private var optics = ""
@@ -223,14 +226,40 @@ class LabelCamera(
         val control = camera?.cameraControl
         when (call.method) {
             "zoom" -> {
-                lookAlike.zoomed()
+                lookAlike.restart()
                 control?.setZoomRatio((call.arguments as Double).toFloat())
+            }
+            "focus" -> (call.arguments as List<*>).let { (x, y) ->
+                tappedAt = SystemClock.elapsedRealtime()
+                // Brightness too, as cameras do.
+                val what = FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                val atX = (x as Double).toFloat()
+                val atY = (y as Double).toFloat()
+                focus(atX, atY, what, TAP_FOCUS_S) { lookAlike.lookAt(atX, atY) }
             }
             "seek" -> lookAlike.seek((call.arguments as List<*>).filterIsInstance<ByteArray>())
             "torch" -> control?.enableTorch(call.arguments as Boolean)
             else -> return result.notImplemented()
         }
         result.success(null)
+    }
+
+    /** For a look-alike, unless the user has chosen what to focus on. */
+    private fun refocus(x: Float, y: Float, then: () -> Unit) {
+        view.post {
+            if (disposed || SystemClock.elapsedRealtime() - tappedAt < TAP_FOCUS_S * 1000) then()
+            else focus(x, y, FocusMeteringAction.FLAG_AF, REFOCUS_S, then)
+        }
+    }
+
+    /** On a point of the view, in fractions of it. */
+    private fun focus(x: Float, y: Float, what: Int, seconds: Long, then: () -> Unit) {
+        val control = camera?.cameraControl ?: return then()
+        val point = view.meteringPointFactory.createPoint(x * view.width, y * view.height, FOCUS_SIZE)
+        val action = FocusMeteringAction.Builder(point, what)
+            .setAutoCancelDuration(seconds, TimeUnit.SECONDS).build()
+        // Sharp or not: it is done even if it failed, or a newer one replaced it.
+        control.startFocusAndMetering(action).addListener(then, ContextCompat.getMainExecutor(activity))
     }
 
     override fun getView(): View = view
@@ -249,5 +278,11 @@ class LabelCamera(
 
     private companion object {
         const val SCAN_REST_MS = 150L
+        /** Long enough for a full round of looks. */
+        const val TAP_FOCUS_S = 10L
+        /** For a look or two. */
+        const val REFOCUS_S = 3L
+        /** Of the frame. The usual 0.15 takes in what is behind something small. */
+        const val FOCUS_SIZE = 0.08f
     }
 }

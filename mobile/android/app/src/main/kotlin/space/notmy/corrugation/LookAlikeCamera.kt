@@ -12,6 +12,7 @@ import java.nio.FloatBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /** DINOv2, on the processor. */
@@ -56,8 +57,16 @@ private class DinoEmbedder(context: Context) : Embedder, AutoCloseable {
     override fun close() = session.close()
 }
 
-/** Points out what in the camera's view looks like the item sought. */
-class LookAlikeCamera(private val context: Context, private val onError: (String) -> Unit) {
+/**
+ * Points out what in the camera's view looks like the item sought.
+ *
+ * [focus] is asked to focus on a point of the view, in fractions of it, and to say when it is done.
+ */
+class LookAlikeCamera(
+    private val context: Context,
+    private val focus: (Float, Float, () -> Unit) -> Unit,
+    private val onError: (String) -> Unit,
+) {
     /** Loads, describes the item, and looks: all slow. */
     private val looking = Executors.newSingleThreadExecutor()
     private val busy = AtomicBoolean(false)
@@ -73,12 +82,19 @@ class LookAlikeCamera(private val context: Context, private val onError: (String
     @Volatile private var seeking = false
     @Volatile private var restedAt = 0L
 
-    private class Sighting(val question: Int, val drift: Drift, val spots: List<FloatArray>)
+    private class Answer(val question: Int, val sighting: Sighting)
 
-    /** The look under way, and the one showing. Used from the camera's thread only, but for [found]. */
+    /** The look under way, and what is showing. Used from the camera's thread only, but for [answer]. */
     private var pending: Drift? = null
-    @Volatile private var found: Sighting? = null
-    private var shown: Sighting? = null
+    @Volatile private var answer: Answer? = null
+    private var shown: Sightings? = null
+    private var shownFor: Any? = null
+
+    /** The near miss last focused on, so that it is done only once. */
+    private var focused: Sighting? = null
+    @Volatile private var focusing = false
+    private var focusingSince = 0L
+    @Volatile private var pointedAt: Pair<Float, Float>? = null
 
     /** Looks for what is in [photos], encoded; none to stop. */
     fun seek(photos: List<ByteArray>) {
@@ -102,9 +118,14 @@ class LookAlikeCamera(private val context: Context, private val onError: (String
         }
     }
 
-    /** Everything has moved on screen. */
-    fun zoomed() {
+    /** Everything looks different now, so start over. */
+    fun restart() {
         question++
+    }
+
+    /** Looks closer at a point of the view next, in fractions of it. */
+    fun lookAt(x: Float, y: Float) {
+        pointedAt = x to y
     }
 
     private fun decode(photo: ByteArray): Pixels? {
@@ -126,43 +147,86 @@ class LookAlikeCamera(private val context: Context, private val onError: (String
     fun follow(image: ImageProxy, viewWidth: Int, viewHeight: Int): List<FloatArray> {
         if (!seeking || viewWidth == 0 || viewHeight == 0) {
             shown = null
+            shownFor = null
             return emptyList()
         }
-        val small = small(image)
-        found?.let {
-            shown = it
-            found = null
+        val small = softened(small(image))
+        val asked = Triple(question, image.width, image.height)
+        if (asked != shownFor) {
+            shown = Sightings(image.width, image.height)
+            shownFor = asked
+        }
+        val sightings = shown!!
+        pending?.follow(small)
+        sightings.follow(small)
+        answer?.let {
+            // Its drift was followed just now.
+            if (it.question == question) sightings.add(it.sighting)
+            answer = null
             pending = null
         }
-        pending?.follow(small)
-        val now = shown
-        if (now != null && (now.question != question || !now.drift.follow(small))) shown = null
 
-        if (SystemClock.elapsedRealtime() - restedAt > REST_MS && busy.compareAndSet(false, true)) {
-            look(image, small, viewWidth, viewHeight)
-        }
-        val sighting = shown ?: return emptyList()
-        val dx = sighting.drift.x * image.width.toFloat() / Drift.WIDTH
-        val dy = sighting.drift.y * image.height.toFloat() / Drift.HEIGHT
         val rotation = image.imageInfo.rotationDegrees
-        return sighting.spots.map { (x, y, score) ->
-            val at = upright(x + dx, y + dy, rotation, image.width, image.height)
-            floatArrayOf(at.first, at.second, score)
+        val sideways = rotation % 180 != 0
+        val scale = max(
+            viewWidth.toFloat() / if (sideways) image.height else image.width,
+            viewHeight.toFloat() / if (sideways) image.width else image.height,
+        )
+        val seenWidth = (if (sideways) viewHeight else viewWidth) / scale
+        val seenHeight = (if (sideways) viewWidth else viewHeight) / scale
+        val left = (image.width - seenWidth) / 2
+        val top = (image.height - seenHeight) / 2
+        val seen = Area(left, top, left + seenWidth, top + seenHeight)
+        pointedAt?.let { (x, y) ->
+            pointedAt = null
+            val uprightWidth = if (sideways) image.height else image.width
+            val uprightHeight = if (sideways) image.width else image.height
+            // The view shows the middle of the frame.
+            val at = upright(
+                uprightWidth / 2f + (x - 0.5f) * viewWidth / scale, uprightHeight / 2f + (y - 0.5f) * viewHeight / scale,
+                (360 - rotation) % 360, uprightWidth, uprightHeight,
+            )
+            sightings.pointedAt = Spot(at.first, at.second, 0f)
+        }
+        val now = SystemClock.elapsedRealtime()
+        // What is blurred is easily missed, and the camera prefers what is behind something small.
+        val miss = sightings.nearMiss(seen)
+        if (miss != null && sightings.latest !== focused && !busy.get()) {
+            focused = sightings.latest
+            focusing = true
+            focusingSince = now
+            val at = upright(miss.x, miss.y, rotation, image.width, image.height)
+            val x = at.first - (if (sideways) image.height else image.width) / 2f
+            val y = at.second - (if (sideways) image.width else image.height) / 2f
+            focus(0.5f + x * scale / viewWidth, 0.5f + y * scale / viewHeight) { focusing = false }
+        }
+        val waiting = focusing && now - focusingSince < FOCUS_MS
+        if (!waiting && now - restedAt > REST_MS && busy.compareAndSet(false, true)) {
+            look(image, small, sightings.next(seen), seen)
+        }
+        return sightings.spots(seen).map {
+            val at = upright(it.x, it.y, rotation, image.width, image.height)
+            floatArrayOf(at.first, at.second, it.score)
         }
     }
 
-    private fun look(image: ImageProxy, small: ByteArray, viewWidth: Int, viewHeight: Int) {
+    /** Has a [look] at what is [seen]. */
+    private fun look(image: ImageProxy, small: ByteArray, look: Look, seen: Area) {
         val asked = question
         val rotation = image.imageInfo.rotationDegrees
         val sideways = rotation % 180 != 0
         val width = if (sideways) image.height else image.width
         val height = if (sideways) image.width else image.height
-        val scale = max(viewWidth.toFloat() / width, viewHeight.toFloat() / height)
-        val seenWidth = (viewWidth / scale).toInt().coerceIn(1, width)
-        val seenHeight = (viewHeight / scale).toInt().coerceIn(1, height)
-        val left = (width - seenWidth) / 2
-        val top = (height - seenHeight) / 2
-        val (w, h) = patchedSize(seenWidth, seenHeight, PATCHES)
+        val part = seen.part(look.part).let {
+            val a = upright(it.left, it.top, rotation, image.width, image.height)
+            val b = upright(it.right, it.bottom, rotation, image.width, image.height)
+            Area(min(a.first, b.first), min(a.second, b.second), max(a.first, b.first), max(a.second, b.second))
+        }
+        val left = part.left.toInt().coerceIn(0, width - 1)
+        val top = part.top.toInt().coerceIn(0, height - 1)
+        val partWidth = part.width.toInt().coerceIn(1, width - left)
+        val partHeight = part.height.toInt().coerceIn(1, height - top)
+        val (w, h) = patchedSize(partWidth, partHeight, PATCHES)
         // Reading its colours holds up the camera several times longer than copying it.
         copy.set(image)
         val drift = Drift(small).also { pending = it }
@@ -172,7 +236,7 @@ class LookAlikeCamera(private val context: Context, private val onError: (String
             try {
                 val start = SystemClock.elapsedRealtime()
                 val colour = Colour(copy.planes)
-                val picture = sampled(w, h, seenWidth, seenHeight, most = 2) { x, y ->
+                val picture = sampled(w, h, partWidth, partHeight, most = 2) { x, y ->
                     val ux = x + left
                     val uy = y + top
                     when (rotation) {
@@ -182,15 +246,20 @@ class LookAlikeCamera(private val context: Context, private val onError: (String
                         else -> colour.at(ux, uy)
                     }
                 }
-                val spots = embedder?.let { Fingerprint.find(item, it.embed(picture)) }.orEmpty()
-                Log.i("LookAlike", "looked in ${SystemClock.elapsedRealtime() - start} ms, ${spots.map { it.score }}")
-                found = Sighting(asked, drift, spots.map {
-                    // Back to the sensor's orientation, which the drift is in.
+                val found = Fingerprint.find(item, embedder!!.embed(picture), look.kind.floor)
+                Log.i("LookAlike", "${look.kind} in ${SystemClock.elapsedRealtime() - start} ms, best ${found.guesses.firstOrNull()?.score}")
+                // Back to the sensor's orientation, which the drift is in.
+                fun List<Spot>.toSensor() = map {
                     val at = upright(
-                        left + it.x * seenWidth, top + it.y * seenHeight, (360 - rotation) % 360, width, height,
+                        left + it.x * partWidth, top + it.y * partHeight, (360 - rotation) % 360, width, height,
                     )
-                    floatArrayOf(at.first.coerceIn(0f, sensorWidth - 1f), at.second.coerceIn(0f, sensorHeight - 1f), it.score)
-                })
+                    Spot(at.first.coerceIn(0f, sensorWidth - 1f), at.second.coerceIn(0f, sensorHeight - 1f), it.score)
+                }
+                answer = Answer(asked, Sighting(
+                    drift, seen.part(look.part.sure()), look.kind, found.spots.toSensor(),
+                    found.guesses.toSensor(),
+                    if (look.kind == Look.Kind.WHOLE) item.flatMap { it.tint.find(picture) }.toSensor() else emptyList(),
+                ))
             } catch (e: Exception) {
                 Log.e("LookAlike", "could not look", e)
                 seeking = false
@@ -208,14 +277,14 @@ class LookAlikeCamera(private val context: Context, private val onError: (String
         return ByteArray(Drift.WIDTH * Drift.HEIGHT) {
             val x = (it % Drift.WIDTH * 2 + 1) * image.width / (2 * Drift.WIDTH)
             val y = (it / Drift.WIDTH * 2 + 1) * image.height / (2 * Drift.HEIGHT)
-            // A little blur, as single pixels are noisy.
+            // From all over what it stands for, as lights are smaller.
             var sum = 0
-            for (k in 0 until 9) {
-                val nearX = (x + (k % 3 - 1) * 8).coerceIn(0, image.width - 1)
-                val nearY = (y + (k / 3 - 1) * 8).coerceIn(0, image.height - 1)
+            for (k in 0 until 25) {
+                val nearX = (x + (k % 5 - 2) * 8).coerceIn(0, image.width - 1)
+                val nearY = (y + (k / 5 - 2) * 8).coerceIn(0, image.height - 1)
                 sum += buffer.get(nearY * plane.rowStride + nearX * plane.pixelStride).toInt() and 255
             }
-            (sum / 9).toByte()
+            (sum / 25).toByte()
         }
     }
 
@@ -230,6 +299,8 @@ class LookAlikeCamera(private val context: Context, private val onError: (String
         /** About as many as were tuned for; time and memory grow with the square. */
         const val PATCHES = 1036
         const val REST_MS = 200L
+        /** The longest to wait for it. */
+        const val FOCUS_MS = 1200L
     }
 }
 
