@@ -1,7 +1,11 @@
-# Corrugation mobile client
+# Corrugation Flutter client
 
-Flutter app (Android for now): the Corrugation site in a webview, plus **Find**, a camera view that
-names labelled boxes and rings the ones holding the item you search for, however deeply nested.
+The new UI, for Android and the web so far; iOS, macOS, and Windows are planned. It browses and
+searches natively. Editing, photo capture, and settings still open the existing site: in a webview
+on phones, as a page on the web.
+
+On Android it also has **Find**, a camera view that names labelled boxes and rings the ones holding
+the item you search for, however deeply nested.
 
 ```bash
 flutter run                  # on a connected phone
@@ -12,6 +16,19 @@ flutter build apk --release  # signed with the debug key for now
 First run asks for the server address. If the printed labels use another address (say the app talks
 to the LAN IP), enter that one too: QR codes for any other site are ignored.
 
+## Web
+
+The backend serves it at `/app/`, beside the existing site and sharing its sign-in. Build it after
+the existing frontend, whose build empties `dist`:
+
+```bash
+flutter build web --release --base-href /app/ --no-web-resources-cdn
+rm -rf ../dist/app && cp -R build/web ../dist/app
+```
+
+The Docker image doesn't include it yet. `flutter run -d chrome` can't reach a server, as the API
+is same-origin only.
+
 ## How Find works
 
 - Labels are QR links, `?l=<reference number>` or `?r=<record ID>`, as printed by `scripts/labels`.
@@ -20,7 +37,6 @@ to the LAN IP), enter that one too: QR codes for any other site are ignored.
 - `LabelCamera.kt` decodes 12 MP frames with ZXing-C++. ML Kit was tried first: on a wall of about
   30 one-inch labels it read 3, ZXing 27.
 - To work from further away, pinch to zoom or print bigger QR codes.
-- It borrows the site's login token from the webview, so sign in there first.
 
 ## Sign-in
 
@@ -29,10 +45,13 @@ this redirect URI on the Corrugation client, alongside the site's own:
 
     space.notmy.corrugation:/callback
 
-Without it, use "Sign in here" to log in inside the app, where passkeys don't work.
+Without it, use "Sign in without the browser", where passkeys don't work. On the web, sign-in is the
+existing site's own.
 
 ## Notes
 
+- Links work as on the site: `?r=`, `?l=`, `?i=`, plus `?q=` for a search. `place.dart` reads them.
+- `platform_io.dart` and `platform_web.dart` hold everything that differs in a browser.
 - `permission_handler` stays on 12.x: 13 needs Android SDK 37.
 - On plain-http servers the site's own camera and OIDC login don't work (browser secure-context
   rules); Find does.

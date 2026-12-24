@@ -1,0 +1,167 @@
+import 'package:flutter/material.dart';
+
+import 'api.dart';
+import 'inventory.dart';
+import 'photo.dart';
+
+/// "#CZM2 · ×3", or empty.
+String recordFacts(Record r) => [
+  if ((r.ref ?? '').trim().isNotEmpty && r.ref!.trim() != r.name)
+    '#${r.ref!.trim()}',
+  if (r.quantity != null) '×${r.quantity}',
+].join(' · ');
+
+String pathOf(List<Record> containers) =>
+    containers.isEmpty ? 'World' : containers.map((r) => r.name).join(' › ');
+
+class RecordCard extends StatelessWidget {
+  const RecordCard({
+    super.key,
+    required this.record,
+    required this.api,
+    required this.inside,
+    this.path,
+    this.selected = false,
+    required this.onTap,
+    required this.onDetails,
+  });
+
+  /// Room for the text under the photo, before the system's text scaling.
+  static const textHeight = 100.0;
+
+  final Record record;
+  final Api api;
+
+  /// How many records are directly inside.
+  final int inside;
+
+  /// Where it is, for search results.
+  final String? path;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback onDetails;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final muted = theme.textTheme.bodySmall?.copyWith(
+      color: colors.onSurfaceVariant,
+    );
+    final facts = recordFacts(record);
+    final last = path ?? record.description?.trim() ?? '';
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: selected
+            ? BorderSide(color: colors.primary, width: 3)
+            : BorderSide(color: colors.outlineVariant),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onDetails,
+        onSecondaryTap: onDetails,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ColoredBox(
+                    color: colors.surfaceContainerHighest,
+                    child: record.photos.isEmpty
+                        ? Icon(
+                            inside > 0
+                                ? Icons.inventory_2_outlined
+                                : Icons.label_outline,
+                            size: 40,
+                            color: colors.outline,
+                          )
+                        : Photo(api, record.photos.first),
+                  ),
+                  if (inside > 0)
+                    Positioned(
+                      left: 6,
+                      bottom: 6,
+                      child: _Badge(Icons.inventory_2_outlined, '$inside'),
+                    ),
+                  if (record.photos.length > 1)
+                    Positioned(
+                      right: 6,
+                      bottom: 6,
+                      child: _Badge(
+                        Icons.photo_library_outlined,
+                        '${record.photos.length}',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            SizedBox(
+              height: MediaQuery.textScalerOf(context).scale(textHeight),
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      record.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall,
+                    ),
+                    if (facts.isNotEmpty)
+                      Text(
+                        facts,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: muted,
+                      ),
+                    if (last.isNotEmpty)
+                      Flexible(
+                        child: Text(
+                          last,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: muted,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Badge extends StatelessWidget {
+  const _Badge(this.icon, this.text);
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: Colors.black54,
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: Colors.white),
+          const SizedBox(width: 4),
+          Text(text, style: const TextStyle(color: Colors.white, fontSize: 12)),
+        ],
+      ),
+    ),
+  );
+}

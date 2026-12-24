@@ -50,11 +50,9 @@
 
 <script setup lang="ts">
 import { ref } from "vue";
-import { useRouter } from "vue-router";
 import { useAuthStore } from "../stores/auth";
 import { useToastsStore } from "../stores/toasts";
 
-const router = useRouter();
 const authStore = useAuthStore();
 const toastsStore = useToastsStore();
 const username = ref("");
@@ -64,7 +62,7 @@ async function handleLocalLogin(): Promise<void> {
   try {
     await authStore.localLogin(username.value.trim());
     toastsStore.add(`Logged in as ${username.value.trim()}`, "success");
-    router.push({ path: "/" });
+    await authStore.leaveLogin();
   } catch {
     // error toast already added by the store
   }

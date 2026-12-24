@@ -49,7 +49,7 @@ onMounted(async () => {
 
   if (DEBUG) console.log("[callback] token set, loading state");
   await recordsStore.reload();
-  if (DEBUG) console.log("[callback] state loaded, navigating to /");
-  router.push({ path: "/" });
+  if (DEBUG) console.log("[callback] state loaded, leaving login");
+  await authStore.leaveLogin();
 });
 </script>

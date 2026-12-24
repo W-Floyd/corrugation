@@ -164,6 +164,11 @@ func main() {
 					http.ServeFile(w, r, path)
 					return
 				}
+				// The Flutter client, a second SPA beside the main one.
+				if app := filepath.Join(dist, "app", "index.html"); strings.HasPrefix(r.URL.Path, "/app/") && fileExists(app) {
+					http.ServeFile(w, r, app)
+					return
+				}
 				http.ServeFile(w, r, filepath.Join(dist, "index.html"))
 			})
 		}

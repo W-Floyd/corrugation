@@ -8,6 +8,10 @@ class Record {
     this.title,
     this.description,
     this.quantity,
+    this.photos = const [],
+    this.photoScore,
+    this.textScore,
+    this.suggestionScore,
   });
 
   factory Record.fromJson(Map<String, dynamic> json) => Record(
@@ -17,6 +21,13 @@ class Record {
     title: json['Title'] as String?,
     description: json['Description'] as String?,
     quantity: json['Quantity'] as int?,
+    photos: [
+      for (final a in json['Artifacts'] as List? ?? const [])
+        (a as Map<String, dynamic>)['ID'] as int,
+    ],
+    photoScore: (json['SearchConfidenceImage'] as num?)?.toDouble(),
+    textScore: (json['SearchConfidenceText'] as num?)?.toDouble(),
+    suggestionScore: (json['SearchConfidenceSuggestion'] as num?)?.toDouble(),
   );
 
   final int id;
@@ -26,12 +37,47 @@ class Record {
   final String? description;
   final int? quantity;
 
+  /// Artifact IDs.
+  final List<int> photos;
+
+  /// How well it matched, from 0 to 1; only on search results.
+  final double? photoScore;
+  final double? textScore;
+  final double? suggestionScore;
+
   String get name {
     for (final s in [title, ref]) {
       if (s != null && s.trim().isNotEmpty) return s.trim();
     }
     return '#$id';
   }
+}
+
+/// By title, then reference number, then ID; records missing one sort after those that have it.
+int compareRecords(Record a, Record b) {
+  for (final (x, y) in [(a.title, b.title), (a.ref, b.ref)]) {
+    final p = x?.trim() ?? '';
+    final q = y?.trim() ?? '';
+    if (p.isEmpty != q.isEmpty) return p.isEmpty ? 1 : -1;
+    final c = _compareNatural(p, q);
+    if (c != 0) return c;
+  }
+  return a.id.compareTo(b.id);
+}
+
+final _chunks = RegExp(r'\d+|\D+');
+
+/// Ignores case and orders numbers by value: "Box 9" before "box 10".
+int _compareNatural(String a, String b) {
+  final x = _chunks.allMatches(a.toLowerCase()).map((m) => m[0]!).toList();
+  final y = _chunks.allMatches(b.toLowerCase()).map((m) => m[0]!).toList();
+  for (var i = 0; i < x.length && i < y.length; i++) {
+    final m = BigInt.tryParse(x[i]);
+    final n = BigInt.tryParse(y[i]);
+    final c = m != null && n != null ? m.compareTo(n) : x[i].compareTo(y[i]);
+    if (c != 0) return c;
+  }
+  return x.length.compareTo(y.length);
 }
 
 /// All records, indexed for resolving labels and finding what is inside them.
@@ -43,10 +89,10 @@ class Inventory {
       if (ref.isNotEmpty) _byRef.putIfAbsent(ref, () => r);
     }
     for (final r in _byId.values) {
-      if (r.parentId != null) (_children[r.parentId!] ??= []).add(r);
+      (_children[r.parentId ?? 0] ??= []).add(r);
     }
     for (final c in _children.values) {
-      c.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      c.sort(compareRecords);
     }
   }
 
@@ -59,6 +105,7 @@ class Inventory {
   Record? resolve(LabelLink link) =>
       link.id != null ? _byId[link.id] : _byRef[link.ref];
 
+  /// What is directly inside [id]; 0 is the top level.
   List<Record> childrenOf(int id) => _children[id] ?? const [];
 
   /// Site query showing [r]: its contents, or, when it has none, [r] picked out in its container.
@@ -77,6 +124,22 @@ class Inventory {
       parent = _byId[parent.parentId];
     }
     return out.reversed.toList();
+  }
+
+  /// Everything inside [id] at any depth.
+  List<Record> insideOf(int id) {
+    final seen = {id};
+    final out = <Record>[];
+    void add(int id) {
+      for (final r in childrenOf(id)) {
+        if (!seen.add(r.id)) continue;
+        out.add(r);
+        add(r.id);
+      }
+    }
+
+    add(id);
+    return out;
   }
 
   /// Maps every record that is, or contains at any depth, one of [targets] to those targets.

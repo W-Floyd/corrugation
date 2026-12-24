@@ -1,0 +1,55 @@
+import 'package:flutter/widgets.dart';
+import 'package:flutter_web_plugins/url_strategy.dart';
+import 'package:web/web.dart' as web;
+
+import 'place.dart';
+import 'session.dart';
+
+void initPlatform() => usePathUrlStrategy();
+
+/// The server, where there is no choice of one.
+Uri? get fixedServer => Uri.parse(web.window.location.origin);
+
+const canFindByCamera = false;
+
+const hasSiteView = false;
+
+// Shared with the existing site, so signing in to either does for both.
+const _key = 'auth_token';
+
+Future<String?> readToken(Uri server) async =>
+    web.window.localStorage.getItem(_key);
+
+Future<void> writeToken(Uri server, String? token) async {
+  if (token == null) {
+    web.window.localStorage.removeItem(_key);
+    web.document.cookie =
+        '$_key=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+  } else {
+    web.window.localStorage.setItem(_key, token);
+    web.document.cookie = '$_key=$token; path=/; SameSite=Strict';
+  }
+}
+
+/// Leaves for the existing site's sign-in, which comes back here.
+bool signInOnSite() {
+  final here = web.window.location;
+  web.window.sessionStorage.setItem(
+    'return_to',
+    '${here.pathname}${here.search}',
+  );
+  here.assign('/login');
+  return true;
+}
+
+/// Opens the existing site, for what this app can't do yet.
+Future<void> openSite(
+  BuildContext context,
+  Session session, {
+  String path = '/',
+  Query query = const {},
+}) async => web.window.location.assign(
+  '${session.server.replace(path: path, queryParameters: query.isEmpty ? null : query)}',
+);
+
+Future<void> signInHere(BuildContext context, Session session) async {}

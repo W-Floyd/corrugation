@@ -81,6 +81,31 @@ void main() {
     test('linkTo $id', () => expect(inventory.linkTo(inventory[id]!), want));
   }
 
+  const insideCases = <(int, List<int>)>[
+    (0, [1, 2, 3, 4, 5]),
+    (2, [3, 4]),
+    (4, []),
+    (6, [7]),
+  ];
+  for (final (id, want) in insideCases) {
+    test('insideOf $id', () {
+      expect([for (final r in inventory.insideOf(id)) r.id], want);
+    });
+  }
+
+  test('childrenOf sorts by title, reference, then ID', () {
+    final sorted = Inventory(const [
+      Record(id: 1),
+      Record(id: 2, ref: 'CYM10'),
+      Record(id: 3, ref: 'cym9'),
+      Record(id: 4, title: 'box 10'),
+      Record(id: 5, title: 'Box 9', ref: 'z'),
+      Record(id: 6, title: 'box 9', ref: 'a'),
+      Record(id: 7, title: ' '),
+    ]).childrenOf(0);
+    expect([for (final r in sorted) r.id], [6, 5, 4, 3, 2, 1, 7]);
+  });
+
   const searchCases = <(String, List<int>)>[
     ('iron', [4, 5, 8]),
     ('IRON sold', [4, 8]),

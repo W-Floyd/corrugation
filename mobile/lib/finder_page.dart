@@ -5,22 +5,22 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-import 'api.dart';
 import 'finder_overlay.dart';
 import 'inventory.dart';
 import 'label_camera.dart';
 import 'label_link.dart';
 import 'label_tracker.dart';
+import 'record_store.dart';
 import 'settings.dart';
 
 /// Live camera view that names labelled boxes and points out those holding the item searched for.
 ///
 /// Pops with the query of the site page to open.
 class FinderPage extends StatefulWidget {
-  const FinderPage({super.key, required this.settings, this.token});
+  const FinderPage({super.key, required this.settings, required this.store});
 
   final Settings settings;
-  final String? token;
+  final RecordStore store;
 
   @override
   State<FinderPage> createState() => _FinderPageState();
@@ -33,7 +33,6 @@ class _FinderPageState extends State<FinderPage>
   /// Null until the user has answered.
   bool? _cameraAllowed;
   String? _cameraError;
-  late final _api = Api(widget.settings.server, token: widget.token);
   final _tracker = LabelTracker();
   late final Ticker _ticker;
   final _elapsed = ValueNotifier(Duration.zero);
@@ -41,8 +40,7 @@ class _FinderPageState extends State<FinderPage>
   final _queryFocus = FocusNode();
   Size _view = Size.zero;
 
-  Inventory? _inventory;
-  String? _error;
+  Inventory? get _inventory => widget.store.inventory;
 
   Timer? _debounce;
   List<Record> _textHits = const [];
@@ -62,7 +60,7 @@ class _FinderPageState extends State<FinderPage>
   void initState() {
     super.initState();
     _ticker = createTicker(_onTick)..start();
-    _load();
+    widget.store.addListener(_onRecords);
     _askForCamera();
   }
 
@@ -71,7 +69,7 @@ class _FinderPageState extends State<FinderPage>
     _debounce?.cancel();
     _ticker.dispose();
     _camera.dispose();
-    _api.close();
+    widget.store.removeListener(_onRecords);
     _query.dispose();
     _queryFocus.dispose();
     _elapsed.dispose();
@@ -84,19 +82,12 @@ class _FinderPageState extends State<FinderPage>
     if (mounted) setState(() => _cameraAllowed = allowed);
   }
 
-  Future<void> _load() async {
-    setState(() => _error = null);
-    try {
-      final inventory = Inventory(await _api.allRecords());
-      if (mounted) setState(() => _inventory = inventory);
-    } on UnauthorizedException {
-      if (mounted) {
-        setState(() => _error = 'Sign in on the site first, then reopen Find.');
-      }
-    } catch (e) {
-      if (mounted) setState(() => _error = 'Could not load records: $e');
+  void _onRecords() => setState(() {
+    // What holds the targets may have changed.
+    if (_targets.isNotEmpty) {
+      _holders = _inventory?.holdersOf(_targets.map((r) => r.id));
     }
-  }
+  });
 
   void _onTick(Duration elapsed) {
     _tracker.tick(elapsed);
@@ -141,7 +132,7 @@ class _FinderPageState extends State<FinderPage>
     _debounce = Timer(const Duration(milliseconds: 400), () async {
       List<Record>? hits;
       try {
-        hits = await _api.search(query);
+        hits = (await widget.store.api.search(query)).records;
       } catch (_) {
         // Text matches still work without the server.
       }
@@ -278,15 +269,17 @@ class _FinderPageState extends State<FinderPage>
             child: Column(
               children: [
                 _searchBar(),
-                if (_error != null)
+                if (_inventory == null && widget.store.error != null)
                   Card(
                     child: ListTile(
                       leading: const Icon(Icons.error_outline),
-                      title: Text(_error!),
+                      title: Text(
+                        'Could not load records: ${widget.store.error}',
+                      ),
                       trailing: IconButton(
                         tooltip: 'Retry',
                         icon: const Icon(Icons.refresh),
-                        onPressed: _load,
+                        onPressed: widget.store.reload,
                       ),
                     ),
                   )

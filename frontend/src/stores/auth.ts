@@ -141,6 +141,18 @@ export const useAuthStore = defineStore("auth", () => {
     window.location.href = url;
   }
 
+  // Where to go once signed in. The Flutter client (/app/) borrows this sign-in.
+  async function leaveLogin(): Promise<void> {
+    const returnTo = sessionStorage.getItem("return_to");
+    sessionStorage.removeItem("return_to");
+    if (returnTo?.startsWith("/app/")) {
+      window.location.assign(returnTo);
+      return;
+    }
+    const { default: router } = await import("../router");
+    router.push({ path: "/" });
+  }
+
   async function localLogin(loginUsername: string): Promise<void> {
     const response = await fetch("/api/auth/local/login", {
       method: "POST",
@@ -246,6 +258,7 @@ export const useAuthStore = defineStore("auth", () => {
     fetchMe,
     startLogin,
     handleCallback,
+    leaveLogin,
     localLogin,
   };
 });

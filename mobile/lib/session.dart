@@ -1,0 +1,89 @@
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+
+import 'api.dart';
+
+enum SessionState { checking, unreachable, signedOut, ready }
+
+/// Who is signed in to one server.
+class Session extends ChangeNotifier {
+  Session(
+    this.server, {
+    this._token,
+    required this._saveToken,
+    http.Client? client,
+  }) {
+    api = Api(
+      server,
+      token: () => _token,
+      onUnauthorized: _expire,
+      client: client,
+    );
+  }
+
+  final Uri server;
+  final Future<void> Function(String? token) _saveToken;
+  late final Api api;
+
+  String? _token;
+  String? get token => _token;
+
+  SessionState state = SessionState.checking;
+  AuthConfig config = const AuthConfig();
+  String username = '';
+  String? error;
+  bool _disposed = false;
+
+  Future<void> start() async {
+    if (_token != null) {
+      _set(SessionState.ready);
+      return _identify();
+    }
+    _set(SessionState.checking);
+    try {
+      config = await api.authConfig();
+      _set(config.enabled ? SessionState.signedOut : SessionState.ready);
+    } catch (e) {
+      error = '$e';
+      _set(SessionState.unreachable);
+    }
+  }
+
+  Future<void> signIn(String token) async {
+    _token = token;
+    await _saveToken(token);
+    await start();
+  }
+
+  Future<void> signOut() async {
+    _token = null;
+    username = '';
+    await _saveToken(null);
+    await start();
+  }
+
+  void _expire() {
+    if (_token != null || state == SessionState.ready) signOut();
+  }
+
+  /// Only for show, so failing is fine.
+  Future<void> _identify() async {
+    try {
+      username = await api.username();
+      _set(state);
+    } catch (_) {}
+  }
+
+  void _set(SessionState state) {
+    if (_disposed) return;
+    this.state = state;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    api.close();
+    super.dispose();
+  }
+}

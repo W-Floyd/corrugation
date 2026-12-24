@@ -5,6 +5,7 @@
     <!-- Cleartext: self-hosted servers are often plain http on a LAN. -->
     <application
         android:usesCleartextTraffic="true"
+        android:allowBackup="false"
         android:label="Corrugation"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
