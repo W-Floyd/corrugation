@@ -26,12 +26,172 @@ Future<Query?> showRecordDetails(
   required Api api,
   Suggestion? suggestion,
   required void Function(RecordAction) onAction,
-}) => showModalBottomSheet<Query>(
-  context: context,
-  showDragHandle: true,
-  isScrollControlled: true,
-  useSafeArea: true,
-  builder: (context) {
+}) {
+  final details = _Details(
+    record: record,
+    inventory: inventory,
+    api: api,
+    suggestion: suggestion,
+    onAction: onAction,
+  );
+  return MediaQuery.sizeOf(context).width < _wide
+      ? showModalBottomSheet<Query>(
+          context: context,
+          showDragHandle: true,
+          isScrollControlled: true,
+          useSafeArea: true,
+          builder: (_) => details,
+        )
+      : showDialog<Query>(
+          context: context,
+          builder: (_) => Dialog(
+            clipBehavior: Clip.antiAlias,
+            child: _DialogDetails(details),
+          ),
+        );
+}
+
+/// Where a sheet at the bottom edge stops making sense.
+const _wide = 720.0;
+
+void _openPhoto(BuildContext context, Api api, List<int> photos, int first) =>
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => PhotoPage(api: api, photos: photos, first: first),
+      ),
+    );
+
+/// The details beside a large photo, if there is one.
+class _DialogDetails extends StatefulWidget {
+  const _DialogDetails(this.details);
+
+  final _Details details;
+
+  @override
+  State<_DialogDetails> createState() => _DialogDetailsState();
+}
+
+class _DialogDetailsState extends State<_DialogDetails> {
+  int _shown = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final photos = widget.details.record.photos;
+    final window = MediaQuery.sizeOf(context);
+    // The window may have been narrowed since.
+    final beside = photos.isNotEmpty && window.width >= _wide;
+    final details = Stack(
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 20),
+          child: widget.details.copyWith(photos: !beside, inset: 40),
+        ),
+        const Positioned(top: 8, right: 8, child: CloseButton()),
+      ],
+    );
+    if (!beside) {
+      return ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: details,
+      );
+    }
+    return SizedBox(
+      width: 1080,
+      height: (window.height * 0.85).clamp(0, 720),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(flex: 3, child: _photos(context, photos)),
+          Expanded(flex: 2, child: details),
+        ],
+      ),
+    );
+  }
+
+  Widget _photos(BuildContext context, List<int> photos) {
+    final api = widget.details.api;
+    final colors = Theme.of(context).colorScheme;
+    return ColoredBox(
+      color: colors.surfaceContainerLowest,
+      child: Column(
+        children: [
+          Expanded(
+            child: Tooltip(
+              message: 'View full size',
+              child: InkWell(
+                onTap: () => _openPhoto(context, api, photos, _shown),
+                child: SizedBox.expand(
+                  child: Photo(api, photos[_shown], fit: BoxFit.contain),
+                ),
+              ),
+            ),
+          ),
+          if (photos.length > 1)
+            SizedBox(
+              height: 88,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.all(8),
+                itemCount: photos.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (_, i) => Semantics(
+                  label: 'Photo ${i + 1}',
+                  selected: i == _shown,
+                  child: InkWell(
+                    onTap: () => setState(() => _shown = i),
+                    child: Container(
+                      width: 72,
+                      foregroundDecoration: BoxDecoration(
+                        border: i == _shown
+                            ? Border.all(color: colors.primary, width: 3)
+                            : null,
+                      ),
+                      child: Photo(api, photos[i]),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Details extends StatelessWidget {
+  const _Details({
+    required this.record,
+    required this.inventory,
+    required this.api,
+    required this.suggestion,
+    required this.onAction,
+    this.photos = true,
+    this.inset = 0,
+  });
+
+  final Record record;
+  final Inventory inventory;
+  final Api api;
+  final Suggestion? suggestion;
+  final void Function(RecordAction) onAction;
+  final bool photos;
+
+  /// Kept clear of the name, for a close button.
+  final double inset;
+
+  _Details copyWith({required bool photos, required double inset}) => _Details(
+    record: record,
+    inventory: inventory,
+    api: api,
+    suggestion: suggestion,
+    onAction: onAction,
+    photos: photos,
+    inset: inset,
+  );
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final children = inventory.childrenOf(record.id);
     final facts = recordFacts(record);
@@ -62,7 +222,10 @@ Future<Query?> showRecordDetails(
         shrinkWrap: true,
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
         children: [
-          Text(record.name, style: theme.textTheme.titleLarge),
+          Padding(
+            padding: EdgeInsets.only(right: inset),
+            child: Text(record.name, style: theme.textTheme.titleLarge),
+          ),
           if (facts.isNotEmpty) Text(facts),
           Text(
             'In ${pathOf(inventory.containersOf(record.id))}',
@@ -73,7 +236,7 @@ Future<Query?> showRecordDetails(
               'Match: ${scores.join(', ')}',
               style: theme.textTheme.bodySmall,
             ),
-          if (suggestion != null)
+          if (suggestion case final suggestion?)
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Text(
@@ -86,7 +249,7 @@ Future<Query?> showRecordDetails(
               padding: const EdgeInsets.only(top: 12),
               child: SelectableText(record.description!.trim()),
             ),
-          if (record.photos.isNotEmpty)
+          if (photos && record.photos.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: SizedBox(
@@ -100,16 +263,7 @@ Future<Query?> showRecordDetails(
                     child: SizedBox(
                       width: 200,
                       child: InkWell(
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute<void>(
-                            builder: (_) => PhotoPage(
-                              api: api,
-                              photos: record.photos,
-                              first: i,
-                            ),
-                          ),
-                        ),
+                        onTap: () => _openPhoto(context, api, record.photos, i),
                         child: Photo(api, record.photos[i]),
                       ),
                     ),
@@ -180,5 +334,5 @@ Future<Query?> showRecordDetails(
         ],
       ),
     );
-  },
-);
+  }
+}

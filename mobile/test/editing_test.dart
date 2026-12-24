@@ -451,6 +451,37 @@ void main() {
     expect(find.text('Garage'), findsWidgets);
   });
 
+  for (final (width, photos, dialog, large) in [
+    (400.0, 2, false, false),
+    (1200.0, 0, true, false),
+    (1200.0, 1, true, true),
+    (1200.0, 2, true, true),
+  ]) {
+    testWidgets('details $width wide with $photos photos', (tester) async {
+      tester.view.physicalSize = Size(width, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await open(
+        tester,
+        before: () => server.records.last['Artifacts'] = [
+          for (var i = 0; i < photos; i++) {'ID': 7 + i},
+        ],
+      );
+      await details(tester, 'Kitchen');
+      expect(find.byType(Dialog), dialog ? findsOneWidget : findsNothing);
+      expect(
+        find.byTooltip('View full size'),
+        large ? findsOneWidget : findsNothing,
+      );
+      expect(find.text('Edit'), findsOneWidget);
+      // Narrowing the window mustn't break an open one.
+      tester.view.physicalSize = const Size(400, 700);
+      await tester.pumpAndSettle();
+      expect(find.text('Edit'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final width in [320.0, 1200.0]) {
     testWidgets('forms fit $width wide with large text', (tester) async {
       tester.view.physicalSize = Size(width, 700);
