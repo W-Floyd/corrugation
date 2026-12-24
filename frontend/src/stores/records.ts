@@ -272,12 +272,17 @@ export const useRecordsStore = defineStore("records", () => {
     searchProgress.value = { ...searchProgress.value, [jobType]: progressObj };
   }
 
-  async function setCurrentRecord(recordId: number): Promise<void> {
+  async function setCurrentRecord(
+    recordId: number,
+    { replace = false } = {},
+  ): Promise<void> {
     if (isNaN(recordId)) recordId = 0;
     currentRecord.value = recordId;
     locationtree.value = buildLocationTree(recordId);
     import("../router").then(({ default: router }) => {
-      router.push({ query: recordId === 0 ? {} : { r: recordId } });
+      const query = recordId === 0 ? {} : { r: recordId };
+      if (replace) router.replace({ query });
+      else router.push({ query });
     });
     searchtext.value = "";
   }

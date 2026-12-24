@@ -497,8 +497,8 @@ watch(
   // ?r= keeps QR-code URLs short; ?record= is the legacy form, still read.
   () => route.query.r ?? route.query.record,
   async (newId) => {
-    // ?l= is resolved by the watcher below; don't reset to the top level (dropping it).
-    if (!newId && route.query.l) return;
+    // ?i= and ?l= are resolved by the watchers below; navigating now would drop them.
+    if (route.query.i || (!newId && route.query.l)) return;
     // No ?r means the top level.
     const id = newId ? parseInt(newId as string, 10) : 0;
     if (!isNaN(id) && id !== recordsStore.currentRecord) {
@@ -520,6 +520,22 @@ watch(
       (r) => r.ReferenceNumber?.trim().toLowerCase() === ref,
     );
     if (rec) await recordsStore.setCurrentRecord(rec.ID);
+  },
+  { immediate: true },
+);
+
+// ?i=<record ID> shows that record selected inside its container. ?r= alongside is the
+// fallback if it no longer exists. Replaces the URL, or Back would land here and bounce forward.
+watch(
+  () => [route.query.i, recordsStore.allRecords] as const,
+  async ([i]) => {
+    if (!i || recordsStore.isLoading) return;
+    const rec = recordsStore.recordMap[Number(i)];
+    const container = rec ? (rec.ParentID ?? 0) : Number(route.query.r ?? 0);
+    await recordsStore.setCurrentRecord(container, { replace: true });
+    // Changing container clears the selection; select after that.
+    await nextTick();
+    if (rec) selectedRecordId.value = rec.ID;
   },
   { immediate: true },
 );
