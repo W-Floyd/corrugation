@@ -14,7 +14,11 @@ void main() {
           'corners': [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0],
         },
       ],
+      'spots': [
+        [9.0, 10.0, 0.5],
+      ],
     });
+    expect(frame.spots, [(at: const Offset(9, 10), score: 0.5)]);
     expect(frame.size, const Size(3000, 4000));
     expect(frame.codes.single.text, 'https://box.example/?l=A');
     expect(frame.codes.single.corners, const [

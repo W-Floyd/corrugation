@@ -5,14 +5,25 @@ import 'package:flutter/widgets.dart';
 /// A QR code with its corners, clockwise from its own top left, in frame coordinates.
 typedef ScannedCode = ({String text, List<Offset> corners});
 
-/// Every code found in one upright camera frame of [size].
-typedef ScannedFrame = ({Size size, List<ScannedCode> codes});
+/// A place that looks like what is sought, in frame coordinates.
+typedef LookAlike = ({Offset at, double score});
+
+/// Everything found in one upright camera frame of [size]. The best of [spots] is first.
+typedef ScannedFrame = ({
+  Size size,
+  List<ScannedCode> codes,
+  List<LookAlike> spots,
+});
 
 ScannedFrame parseFrame(Map<Object?, Object?> m) => (
   size: Size(m['width']! as double, m['height']! as double),
   codes: [
     for (final c in (m['codes']! as List).cast<Map<Object?, Object?>>())
       (text: c['text']! as String, corners: _offsets(c['corners']! as List)),
+  ],
+  spots: [
+    for (final s in (m['spots'] as List? ?? const []).cast<List<Object?>>())
+      (at: Offset(s[0]! as double, s[1]! as double), score: s[2]! as double),
   ],
 );
 
@@ -34,6 +45,15 @@ class LabelCameraController {
   void setZoom(double ratio) {
     zoom.value = ratio.clamp(_zoomRange.min, _zoomRange.max);
     _channel?.invokeMethod<void>('zoom', zoom.value);
+  }
+
+  List<Uint8List> _sought = const [];
+
+  /// Points out what looks like the thing in [photos]; none to stop.
+  void seek(List<Uint8List> photos) {
+    if (photos.isEmpty && _sought.isEmpty) return;
+    _sought = photos;
+    _channel?.invokeMethod<void>('seek', photos);
   }
 
   void toggleTorch() {
@@ -58,11 +78,15 @@ class LabelCamera extends StatelessWidget {
     required this.controller,
     required this.onFrame,
     required this.onError,
+    this.onLookError,
   });
 
   final LabelCameraController controller;
   final void Function(ScannedFrame) onFrame;
   final void Function(String) onError;
+
+  /// Look-alikes can't be found; codes still can.
+  final void Function(String)? onLookError;
 
   @override
   Widget build(BuildContext context) => AndroidView(
@@ -84,8 +108,11 @@ class LabelCamera extends StatelessWidget {
               );
             case 'error':
               onError(call.arguments as String);
+            case 'lookError':
+              onLookError?.call(call.arguments as String);
           }
         });
+      if (controller._sought.isNotEmpty) controller.seek(controller._sought);
     },
   );
 }

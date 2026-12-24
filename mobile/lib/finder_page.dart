@@ -10,6 +10,7 @@ import 'inventory.dart';
 import 'label_camera.dart';
 import 'label_link.dart';
 import 'label_tracker.dart';
+import 'look_alikes.dart';
 import 'record_store.dart';
 import 'settings.dart';
 
@@ -60,6 +61,11 @@ class _FinderPageState extends State<FinderPage>
   List<Record> _targets = const [];
   Map<int, List<Record>>? _holders;
 
+  /// Where the item itself may be, going by its photos.
+  final _lookAlikes = LookAlikes();
+  final _maybe = ValueNotifier(false);
+  String? _lookError;
+
   /// Whether a matching label is on screen.
   final _found = ValueNotifier(false);
   double _zoomStart = 1;
@@ -73,6 +79,7 @@ class _FinderPageState extends State<FinderPage>
       _query.text = target.name;
       _targets = [target];
       _holders = _inventory?.holdersOf([target.id]);
+      _lookFor(target);
     }
     _askForCamera();
   }
@@ -87,6 +94,7 @@ class _FinderPageState extends State<FinderPage>
     _queryFocus.dispose();
     _elapsed.dispose();
     _found.dispose();
+    _maybe.dispose();
     super.dispose();
   }
 
@@ -111,6 +119,8 @@ class _FinderPageState extends State<FinderPage>
         );
     if (found && !_found.value) HapticFeedback.mediumImpact();
     _found.value = found;
+    _lookAlikes.tick(elapsed);
+    _maybe.value = _lookAlikes.any;
     _elapsed.value = elapsed;
   }
 
@@ -128,6 +138,35 @@ class _FinderPageState extends State<FinderPage>
       }
     }
     _tracker.detect(detections, _elapsed.value);
+    // With the item's own label in view there is nothing to guess. Its container's doesn't say where
+    // inside it is.
+    final certain = _tracker.labels.any(
+      (l) => _inventory?.resolve(l.link)?.id == _targets.firstOrNull?.id,
+    );
+    _lookAlikes.show([
+      if (_targets.length == 1 && !certain)
+        for (final s in frame.spots) projectToView(s.at, frame.size, _view),
+    ]);
+  }
+
+  /// Has the camera look for what is in [target]'s photos; null to stop.
+  Future<void> _lookFor(Record? target) async {
+    _camera.seek(const []);
+    _lookAlikes.clear();
+    _lookError = null;
+    if (target == null || target.photos.isEmpty) return;
+    try {
+      final photos = await Future.wait(
+        target.photos.take(3).map(widget.store.api.photo),
+      );
+      if (mounted && _targets.singleOrNull?.id == target.id) {
+        _camera.seek(photos);
+      }
+    } catch (e) {
+      if (mounted && _targets.singleOrNull?.id == target.id) {
+        setState(() => _lookError = '$e');
+      }
+    }
   }
 
   void _onQuery(String text) {
@@ -141,6 +180,7 @@ class _FinderPageState extends State<FinderPage>
       _targets = const [];
       _holders = null;
     });
+    _lookFor(null);
     if (query.isEmpty) return;
     _debounce = Timer(const Duration(milliseconds: 400), () async {
       List<Record>? hits;
@@ -166,6 +206,7 @@ class _FinderPageState extends State<FinderPage>
       _targets = targets;
       _holders = _inventory!.holdersOf(targets.map((r) => r.id));
     });
+    _lookFor(targets.singleOrNull);
   }
 
   void _clear() {
@@ -250,6 +291,7 @@ class _FinderPageState extends State<FinderPage>
             if (_view != constraints.biggest) {
               _view = constraints.biggest;
               _tracker.clear();
+              _lookAlikes.clear();
             }
             return GestureDetector(
               // The camera view ignores touches, so claim them here.
@@ -271,6 +313,8 @@ class _FinderPageState extends State<FinderPage>
                 tracker: _tracker,
                 inventory: inventory,
                 holders: _holders,
+                lookAlikes: _lookAlikes,
+                sought: _targets.singleOrNull?.name,
                 elapsed: () => _elapsed.value,
                 repaint: _elapsed,
               ),
@@ -319,6 +363,7 @@ class _FinderPageState extends State<FinderPage>
         controller: _camera,
         onFrame: _onFrame,
         onError: (e) => setState(() => _cameraError = e),
+        onLookError: (e) => setState(() => _lookError = e),
       );
     }
     return Center(
@@ -411,30 +456,38 @@ class _FinderPageState extends State<FinderPage>
     final containers = only == null
         ? const <Record>[]
         : _inventory!.containersOf(only.id);
-    return ValueListenableBuilder(
-      valueListenable: _found,
-      builder: (context, found, _) => Card(
-        child: ListTile(
-          leading: Icon(
-            found ? Icons.check_circle : Icons.search,
-            color: found ? hitColor : null,
+    return ListenableBuilder(
+      listenable: Listenable.merge([_found, _maybe]),
+      builder: (context, _) {
+        final found = _found.value;
+        return Card(
+          child: ListTile(
+            leading: Icon(
+              found ? Icons.check_circle : Icons.search,
+              color: found ? hitColor : null,
+            ),
+            title: Text(only?.name ?? '${_targets.length} matches'),
+            subtitle: Text(
+              [
+                if (containers.isNotEmpty) 'In ${_path(containers)}',
+                found
+                    ? 'In view'
+                    : _maybe.value
+                    ? 'Dashed circles look like it, but may not be it'
+                    : 'Not in view – pan across the labels',
+                if (_lookError != null) 'Can’t compare its photos: $_lookError',
+              ].join('\n'),
+            ),
+            trailing: only == null
+                ? null
+                : FilledButton.tonal(
+                    onPressed: () =>
+                        Navigator.pop(context, _inventory!.linkTo(only)),
+                    child: const Text('Open'),
+                  ),
           ),
-          title: Text(only?.name ?? '${_targets.length} matches'),
-          subtitle: Text(
-            [
-              if (containers.isNotEmpty) 'In ${_path(containers)}',
-              found ? 'In view' : 'Not in view – pan across the labels',
-            ].join('\n'),
-          ),
-          trailing: only == null
-              ? null
-              : FilledButton.tonal(
-                  onPressed: () =>
-                      Navigator.pop(context, _inventory!.linkTo(only)),
-                  child: const Text('Open'),
-                ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

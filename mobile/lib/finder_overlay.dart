@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 
 import 'inventory.dart';
 import 'label_tracker.dart';
+import 'look_alikes.dart';
 
 const hitColor = Color(0xFF22C55E);
+const _maybeColor = Color(0xFFFBBF24);
 const _boxColor = Color(0xFF60A5FA);
 const _mutedColor = Color(0xB3D1D5DB);
 
@@ -15,6 +17,8 @@ class FinderOverlay extends CustomPainter {
     required this.tracker,
     required this.inventory,
     required this.holders,
+    required this.lookAlikes,
+    required this.sought,
     required this.elapsed,
     required super.repaint,
   });
@@ -24,10 +28,19 @@ class FinderOverlay extends CustomPainter {
 
   /// Matches by the record holding them; null when not searching.
   final Map<int, List<Record>>? holders;
+
+  final LookAlikes lookAlikes;
+
+  /// The name of what the look-alikes look like.
+  final String? sought;
   final Duration Function() elapsed;
 
   @override
   void paint(Canvas canvas, Size size) {
+    // Guesses first, under what is known.
+    for (final (i, spot) in lookAlikes.spots.indexed) {
+      _paintMaybe(canvas, size, spot, caption: i == 0 ? sought : null);
+    }
     // Matches last, so nothing covers them.
     final hits = <(TrackedLabel, Record, List<Record>)>[];
     for (final label in tracker.labels) {
@@ -66,6 +79,41 @@ class FinderOverlay extends CustomPainter {
       text,
       background: Colors.black54,
       foreground: muted ? _mutedColor : Colors.white,
+      fontSize: 12,
+    );
+  }
+
+  /// Nothing like a match, which is certain.
+  void _paintMaybe(Canvas canvas, Size size, Glow spot, {String? caption}) {
+    const radius = 40.0;
+    const dashes = 12;
+    final circle = Rect.fromCircle(center: spot.at, radius: radius);
+    canvas.drawCircle(
+      spot.at,
+      radius,
+      Paint()..color = _maybeColor.withValues(alpha: 0.18 * spot.opacity),
+    );
+    final dash = Paint()
+      ..color = _maybeColor.withValues(alpha: 0.9 * spot.opacity)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3;
+    for (var i = 0; i < dashes; i++) {
+      canvas.drawArc(
+        circle,
+        i * 2 * math.pi / dashes,
+        math.pi / dashes,
+        false,
+        dash,
+      );
+    }
+    if (caption == null || spot.opacity < 1) return;
+    _paintPill(
+      canvas,
+      size,
+      spot.at + const Offset(0, radius + 6),
+      'Looks like $caption?',
+      background: Colors.black54,
+      foreground: _maybeColor,
       fontSize: 12,
     );
   }

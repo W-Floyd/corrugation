@@ -67,6 +67,10 @@ class LabelCamera(
     @Volatile private var scannedAt = 0L
     @Volatile private var scanMs = 0L
 
+    private val lookAlike = LookAlikeCamera(activity) { problem ->
+        view.post { if (!disposed) channel.invokeMethod("lookError", problem) }
+    }
+
     /** Which lens is in use, and how it is set. */
     @Volatile private var optics = ""
     private var statsAt = 0L
@@ -167,12 +171,14 @@ class LabelCamera(
             val codes = tracker.follow(image)
                 .map { it.upright(rotation, image.width, image.height) }
             maybeScan(image)
+            val spots = lookAlike.follow(image, view.width, view.height)
             mapOf(
                 "width" to (if (sideways) image.height else image.width).toDouble(),
                 "height" to (if (sideways) image.width else image.height).toDouble(),
                 "codes" to codes.map { code ->
                     mapOf("text" to code.text, "corners" to code.corners.map { it.toDouble() })
                 },
+                "spots" to spots.map { spot -> spot.map { it.toDouble() } },
             )
         }
         view.post { if (!disposed) channel.invokeMethod("frame", message) }
@@ -216,7 +222,11 @@ class LabelCamera(
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         val control = camera?.cameraControl
         when (call.method) {
-            "zoom" -> control?.setZoomRatio((call.arguments as Double).toFloat())
+            "zoom" -> {
+                lookAlike.zoomed()
+                control?.setZoomRatio((call.arguments as Double).toFloat())
+            }
+            "seek" -> lookAlike.seek((call.arguments as List<*>).filterIsInstance<ByteArray>())
             "torch" -> control?.enableTorch(call.arguments as Boolean)
             else -> return result.notImplemented()
         }
@@ -232,6 +242,7 @@ class LabelCamera(
         // On its own thread, so nothing is mid-frame when scanning stops.
         following.execute {
             scanning.shutdown()
+            lookAlike.dispose()
             following.shutdown()
         }
     }

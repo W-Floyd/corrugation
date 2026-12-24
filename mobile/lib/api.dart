@@ -149,6 +149,10 @@ class Api {
   Uri artifact(int id, {bool original = false}) =>
       _uri('/api/artifact/$id', original ? const {'original': 'true'} : null);
 
+  /// The preview of a photo.
+  Future<Uint8List> photo(int id) async =>
+      (await _get('/api/artifact/$id')).bodyBytes;
+
   Uri get liveUpdates => _uri(
     '/ws',
     _token() == null ? null : {'token': _token()!},

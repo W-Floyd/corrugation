@@ -26,20 +26,24 @@ class Code(val text: String, val corners: FloatArray) {
 
     /** From the sensor's orientation to upright, in an image of [width] x [height]. */
     fun upright(rotation: Int, width: Int, height: Int) = Code(text, FloatArray(8) {
-        val x = corners[it / 2 * 2]
-        val y = corners[it / 2 * 2 + 1]
-        val isX = it % 2 == 0
-        when (rotation) {
-            90 -> if (isX) height - 1 - y else x
-            180 -> if (isX) width - 1 - x else height - 1 - y
-            270 -> if (isX) y else width - 1 - x
-            else -> if (isX) x else y
-        }
+        val at = upright(corners[it / 2 * 2], corners[it / 2 * 2 + 1], rotation, width, height)
+        if (it % 2 == 0) at.first else at.second
     })
 }
 
-/** A copy of a camera frame's brightness that outlives it. Buffers are reused between copies. */
-class FrameCopy {
+/** A point in an image of [width] x [height], once that is turned [rotation] degrees clockwise. */
+fun upright(x: Float, y: Float, rotation: Int, width: Int, height: Int) = when (rotation) {
+    90 -> height - 1 - y to x
+    180 -> width - 1 - x to height - 1 - y
+    270 -> y to width - 1 - x
+    else -> x to y
+}
+
+/**
+ * A copy of a camera frame that outlives it: its brightness, or all three [parts] for colour. Buffers
+ * are reused between copies.
+ */
+class FrameCopy(private val parts: Int = 1) {
     class Plane(private val buffer: ByteBuffer, private val row: Int, private val pixel: Int) :
         ImageProxy.PlaneProxy {
         override fun getBuffer() = buffer
@@ -57,7 +61,7 @@ class FrameCopy {
     fun set(image: ImageProxy) {
         width = image.width
         height = image.height
-        planes = Array(1) {
+        planes = Array(parts) {
             val from = image.planes[it]
             val source = from.buffer.duplicate().apply { rewind() }
             val old = planes.getOrNull(it)?.buffer

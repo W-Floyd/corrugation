@@ -10,6 +10,7 @@ the item you search for, however deeply nested. An item's **Find with camera** s
 ```bash
 flutter run                  # on a connected phone
 flutter test && flutter analyze
+(cd android && ./gradlew :app:testDebugUnitTest)
 flutter build apk --release  # signed with the debug key for now
 ```
 
@@ -45,6 +46,12 @@ is same-origin only.
   AR: a label must be readable by the camera to be marked.
 - `LabelCamera.kt` decodes 12 MP frames with ZXing-C++. ML Kit was tried first: on a wall of about
   30 one-inch labels it read 3, ZXing 27.
+- When looking for one item that has photos, dashed circles mark up to three places that look like it
+  (`LookAlike.kt`). They are guesses: tried on 29 items in clear bags and on shelves, they included
+  the right place for 18, and showed something for 4 in 10 items that weren't there. Containers are
+  found by QR only, as they tend to look the same.
+- That runs DINOv2 (Apache 2.0) on the phone, about 0.3 s a look on a Pixel 10 Pro. The build
+  downloads the model, checked by hash.
 - To work from further away, pinch to zoom or print bigger QR codes.
 
 ## Sign-in
