@@ -48,7 +48,12 @@ class _HomePageState extends State<HomePage> {
   late final _store = widget.store ?? RecordStore(widget.session.api);
   late final _search = RecordSearch(_store);
   late final _suggestions = Suggestions(_store);
-  late final _actions = RecordActions(context, store: _store, router: _router);
+  late final _actions = RecordActions(
+    context,
+    store: _store,
+    router: _router,
+    find: _find,
+  );
   late final _changes = Listenable.merge([
     _store,
     _search,
@@ -204,12 +209,16 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Future<void> _find() async {
+  Future<void> _find([Record? target]) async {
     _textFocus.unfocus();
     final link = await Navigator.push<Query>(
       context,
       MaterialPageRoute(
-        builder: (_) => FinderPage(settings: widget.settings, store: _store),
+        builder: (_) => FinderPage(
+          settings: widget.settings,
+          store: _store,
+          target: target,
+        ),
       ),
     );
     if (link != null && mounted) _open(link);

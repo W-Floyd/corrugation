@@ -13,11 +13,19 @@ import 'record_store.dart';
 
 /// Changes records on behalf of the page at [context].
 class RecordActions {
-  RecordActions(this.context, {required this.store, required this.router});
+  RecordActions(
+    this.context, {
+    required this.store,
+    required this.router,
+    required this.find,
+  });
 
   final BuildContext context;
   final RecordStore store;
   final AppRouter router;
+
+  /// Looks for a record with the camera.
+  final void Function(Record) find;
 
   /// Photos searched by, under the name the link gives them.
   final searchPhotos = <String, Uint8List>{};
@@ -28,6 +36,7 @@ class RecordActions {
   int get _here => resolvePlace(router.query, _inventory).id;
 
   void run(RecordAction action, Record record) => switch (action) {
+    RecordAction.find => find(record),
     RecordAction.edit => edit(record),
     RecordAction.move => move(record),
     RecordAction.addPhoto => addPhoto(record),

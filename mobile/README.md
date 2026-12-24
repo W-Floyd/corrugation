@@ -5,7 +5,7 @@ searches, edits, and takes photos natively. Settings still open the existing sit
 phones, as a page on the web.
 
 On Android it also has **Find**, a camera view that names labelled boxes and rings the ones holding
-the item you search for, however deeply nested.
+the item you search for, however deeply nested. An item's **Find with camera** starts it there.
 
 ```bash
 flutter run                  # on a connected phone

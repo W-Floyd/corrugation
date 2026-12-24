@@ -17,10 +17,18 @@ import 'settings.dart';
 ///
 /// Pops with the query of the site page to open.
 class FinderPage extends StatefulWidget {
-  const FinderPage({super.key, required this.settings, required this.store});
+  const FinderPage({
+    super.key,
+    required this.settings,
+    required this.store,
+    this.target,
+  });
 
   final Settings settings;
   final RecordStore store;
+
+  /// What to look for from the start.
+  final Record? target;
 
   @override
   State<FinderPage> createState() => _FinderPageState();
@@ -61,6 +69,11 @@ class _FinderPageState extends State<FinderPage>
     super.initState();
     _ticker = createTicker(_onTick)..start();
     widget.store.addListener(_onRecords);
+    if (widget.target case final target?) {
+      _query.text = target.name;
+      _targets = [target];
+      _holders = _inventory?.holdersOf([target.id]);
+    }
     _askForCamera();
   }
 
@@ -413,10 +426,13 @@ class _FinderPageState extends State<FinderPage>
               found ? 'In view' : 'Not in view – pan across the labels',
             ].join('\n'),
           ),
-          onTap: only == null
+          trailing: only == null
               ? null
-              : () => Navigator.pop(context, _inventory!.linkTo(only)),
-          trailing: only == null ? null : const Icon(Icons.open_in_new),
+              : FilledButton.tonal(
+                  onPressed: () =>
+                      Navigator.pop(context, _inventory!.linkTo(only)),
+                  child: const Text('Open'),
+                ),
         ),
       ),
     );

@@ -5,10 +5,12 @@ import 'inventory.dart';
 import 'new_photo.dart';
 import 'photo.dart';
 import 'place.dart';
+import 'platform.dart';
 import 'record_card.dart';
 
 /// What can be done to a record.
 enum RecordAction {
+  find,
   edit,
   move,
   addPhoto,
@@ -286,6 +288,12 @@ class _Details extends StatelessWidget {
                   ),
                   label: Text(children.isEmpty ? 'Show in place' : 'Open'),
                 ),
+                if (canFindByCamera)
+                  action(
+                    RecordAction.find,
+                    Icons.view_in_ar,
+                    'Find with camera',
+                  ),
                 action(RecordAction.edit, Icons.edit_outlined, 'Edit'),
                 action(
                   RecordAction.move,
