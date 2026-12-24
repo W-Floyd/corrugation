@@ -1,0 +1,242 @@
+package space.notmy.corrugation
+
+import android.content.Context
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
+import android.os.SystemClock
+import android.util.Log
+import android.util.Size
+import android.view.View
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.AspectRatio
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMessageCodec
+import io.flutter.plugin.platform.PlatformView
+import io.flutter.plugin.platform.PlatformViewFactory
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+class LabelCameraFactory(
+    private val activity: FlutterActivity,
+    private val messenger: BinaryMessenger,
+) : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+    override fun create(context: Context, viewId: Int, args: Any?): PlatformView =
+        LabelCamera(activity, MethodChannel(messenger, "corrugation/label_camera/$viewId"))
+}
+
+/**
+ * Camera preview that reports every QR code in view.
+ *
+ * ZXing-C++ rather than ML Kit, which returns only a few codes from a wall of small ones.
+ */
+class LabelCamera(
+    private val activity: FlutterActivity,
+    private val channel: MethodChannel,
+) : PlatformView, MethodChannel.MethodCallHandler {
+    private val view = PreviewView(activity).apply {
+        // A TextureView, which Flutter can draw over.
+        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        scaleType = PreviewView.ScaleType.FILL_CENTER
+    }
+    /** Follows known codes in every frame; the slower search for new ones works from a copy. */
+    private val following = Executors.newSingleThreadExecutor()
+    private val tracker = CodeTracker()
+
+    private val scanning = Executors.newSingleThreadExecutor()
+    private val scanner = CodeScanner()
+    private val scanBusy = AtomicBoolean(false)
+    private val scanCopy = FrameCopy()
+    @Volatile private var scannedAt = 0L
+    @Volatile private var scanMs = 0L
+
+    /** Which lens is in use, and how it is set. */
+    @Volatile private var optics = ""
+    private var statsAt = 0L
+    private var statsFrames = 0
+    private var statsMs = 0L
+
+    private var provider: ProcessCameraProvider? = null
+    private var useCases: Array<androidx.camera.core.UseCase> = emptyArray()
+    private var camera: Camera? = null
+    private var disposed = false
+
+    init {
+        channel.setMethodCallHandler(this)
+        val future = ProcessCameraProvider.getInstance(activity)
+        future.addListener({
+            if (disposed) return@addListener
+            try {
+                bind(future.get())
+            } catch (e: Exception) {
+                Log.e("LabelCamera", "could not start", e)
+                channel.invokeMethod("error", e.message ?: e.toString())
+            }
+        }, ContextCompat.getMainExecutor(activity))
+    }
+
+    private fun bind(provider: ProcessCameraProvider) {
+        this.provider = provider
+        // Preview and frames must share a shape, or marks drawn from one won't line up on the other.
+        val shape = AspectRatioStrategy(
+            AspectRatio.RATIO_4_3, AspectRatioStrategy.FALLBACK_RULE_AUTO
+        )
+        val preview = Preview.Builder()
+            .setResolutionSelector(
+                ResolutionSelector.Builder().setAspectRatioStrategy(shape).build()
+            )
+            .build()
+            .apply { surfaceProvider = view.surfaceProvider }
+        // Range is limited by pixels per QR module: at 5 MP, 1 in labels a few feet away get only
+        // about 2, and half as many decode as at 12 MP.
+        val frames = ImageAnalysis.Builder()
+            .also(::watchOptics)
+            .setResolutionSelector(
+                ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(shape)
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            Size(4000, 3000),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                        )
+                    )
+                    .build()
+            )
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build()
+        frames.setAnalyzer(following) { image -> follow(image, frames) }
+
+        useCases = arrayOf(preview, frames)
+        camera = provider.bindToLifecycle(
+            activity, CameraSelector.DEFAULT_BACK_CAMERA, preview, frames
+        ).also {
+            val zoom = it.cameraInfo.zoomState.value
+            channel.invokeMethod(
+                "ready",
+                mapOf(
+                    "torch" to it.cameraInfo.hasFlashUnit(),
+                    "minZoom" to (zoom?.minZoomRatio ?: 1f).toDouble(),
+                    "maxZoom" to (zoom?.maxZoomRatio ?: 1f).toDouble(),
+                ),
+            )
+        }
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun watchOptics(frames: ImageAnalysis.Builder) {
+        Camera2Interop.Extender(frames).setSessionCaptureCallback(
+            object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureCompleted(
+                    session: CameraCaptureSession, request: CaptureRequest,
+                    result: TotalCaptureResult,
+                ) {
+                    optics = "lens ${result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)}" +
+                        " ${result.get(CaptureResult.LENS_FOCAL_LENGTH)} mm," +
+                        " zoom ${result.get(CaptureResult.CONTROL_ZOOM_RATIO)}," +
+                        " focus ${result.get(CaptureResult.LENS_FOCUS_DISTANCE)}/m," +
+                        " ISO ${result.get(CaptureResult.SENSOR_SENSITIVITY)}"
+                }
+            }
+        )
+    }
+
+    private fun follow(image: ImageProxy, frames: ImageAnalysis) {
+        val start = SystemClock.elapsedRealtime()
+        val message = image.use {
+            // Keeps frames upright as the phone turns; takes effect on the next one.
+            view.display?.let { d -> frames.targetRotation = d.rotation }
+            val rotation = image.imageInfo.rotationDegrees
+            val sideways = rotation % 180 != 0
+            val codes = tracker.follow(image)
+                .map { it.upright(rotation, image.width, image.height) }
+            maybeScan(image)
+            mapOf(
+                "width" to (if (sideways) image.height else image.width).toDouble(),
+                "height" to (if (sideways) image.width else image.height).toDouble(),
+                "codes" to codes.map { code ->
+                    mapOf("text" to code.text, "corners" to code.corners.map { it.toDouble() })
+                },
+            )
+        }
+        view.post { if (!disposed) channel.invokeMethod("frame", message) }
+
+        val now = SystemClock.elapsedRealtime()
+        statsFrames++
+        statsMs += now - start
+        if (now - statsAt > 3000) {
+            Log.i(
+                "LabelCamera", "${statsFrames * 1000 / (now - statsAt)} fps, " +
+                    "${statsMs / statsFrames} ms a frame, scan $scanMs ms, " +
+                    "${(message["codes"] as List<*>).size} codes, $optics"
+            )
+            statsAt = now
+            statsFrames = 0
+            statsMs = 0
+        }
+    }
+
+    /** Looks for codes that have come into view, unless still busy with an earlier frame. */
+    private fun maybeScan(image: ImageProxy) {
+        val start = SystemClock.elapsedRealtime()
+        if (start - scannedAt < SCAN_REST_MS || !scanBusy.compareAndSet(false, true)) return
+        scanCopy.set(image)
+        val atX = tracker.driftX
+        val atY = tracker.driftY
+        scanning.execute {
+            try {
+                val found = scanner.scan(scanCopy)
+                following.execute { tracker.add(found, atX, atY) }
+            } catch (e: Exception) {
+                Log.e("LabelCamera", "scan failed", e)
+            } finally {
+                scannedAt = SystemClock.elapsedRealtime()
+                scanMs = scannedAt - start
+                scanBusy.set(false)
+            }
+        }
+    }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        val control = camera?.cameraControl
+        when (call.method) {
+            "zoom" -> control?.setZoomRatio((call.arguments as Double).toFloat())
+            "torch" -> control?.enableTorch(call.arguments as Boolean)
+            else -> return result.notImplemented()
+        }
+        result.success(null)
+    }
+
+    override fun getView(): View = view
+
+    override fun dispose() {
+        disposed = true
+        channel.setMethodCallHandler(null)
+        provider?.unbind(*useCases)
+        // On its own thread, so nothing is mid-frame when scanning stops.
+        following.execute {
+            scanning.shutdown()
+            following.shutdown()
+        }
+    }
+
+    private companion object {
+        const val SCAN_REST_MS = 150L
+    }
+}

@@ -1,0 +1,97 @@
+import 'package:corrugation/inventory.dart';
+import 'package:corrugation/label_link.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  final inventory = Inventory(const [
+    Record(id: 1, title: 'Garage'),
+    Record(id: 2, parentId: 1, title: 'Tool box', ref: ' CZM2 '),
+    Record(id: 3, parentId: 2, title: 'Pouch'),
+    Record(id: 4, parentId: 3, title: 'Soldering iron', description: 'Red'),
+    Record(id: 5, title: 'Iron', ref: '5'),
+    // A cycle and a parent that is gone.
+    Record(id: 6, parentId: 7, title: 'Loop A'),
+    Record(id: 7, parentId: 6, title: 'Loop B'),
+    Record(id: 8, parentId: 99, title: 'Orphan', description: 'solder iron'),
+  ]);
+
+  test('resolve', () {
+    expect(inventory.resolve(const LabelLink.ref('czm2'))?.id, 2);
+    expect(inventory.resolve(const LabelLink.id(4))?.id, 4);
+    expect(inventory.resolve(const LabelLink.ref('4')), isNull);
+    expect(inventory.resolve(const LabelLink.id(99)), isNull);
+  });
+
+  final holderCases = <(List<int>, Map<int, List<int>>)>[
+    (
+      [4],
+      {
+        4: [4],
+        3: [4],
+        2: [4],
+        1: [4],
+      },
+    ),
+    (
+      [4, 3],
+      {
+        4: [4],
+        3: [4, 3],
+        2: [4, 3],
+        1: [4, 3],
+      },
+    ),
+    (
+      [5, 5],
+      {
+        5: [5],
+      },
+    ),
+    (
+      [6],
+      {
+        6: [6],
+        7: [6],
+      },
+    ),
+    (
+      [8],
+      {
+        8: [8],
+      },
+    ),
+    ([99], {}),
+    ([], {}),
+  ];
+  for (final (targets, want) in holderCases) {
+    test('holdersOf $targets', () {
+      final got = inventory
+          .holdersOf(targets)
+          .map((id, rs) => MapEntry(id, [for (final r in rs) r.id]));
+      expect(got, want);
+    });
+  }
+
+  const linkCases = <(int, Map<String, String>)>[
+    (2, {'r': '2'}),
+    (4, {'r': '3', 'i': '4'}),
+    (5, {'i': '5'}),
+  ];
+  for (final (id, want) in linkCases) {
+    test('linkTo $id', () => expect(inventory.linkTo(inventory[id]!), want));
+  }
+
+  const searchCases = <(String, List<int>)>[
+    ('iron', [4, 5, 8]),
+    ('IRON sold', [4, 8]),
+    ('red', [4]),
+    ('czm2', [2]),
+    ('absent', []),
+    ('  ', []),
+  ];
+  for (final (query, want) in searchCases) {
+    test('search "$query"', () {
+      expect([for (final r in inventory.search(query)) r.id], want);
+    });
+  }
+}

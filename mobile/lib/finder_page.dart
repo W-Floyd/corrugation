@@ -1,0 +1,431 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+import 'api.dart';
+import 'finder_overlay.dart';
+import 'inventory.dart';
+import 'label_camera.dart';
+import 'label_link.dart';
+import 'label_tracker.dart';
+import 'settings.dart';
+
+/// Live camera view that names labelled boxes and points out those holding the item searched for.
+///
+/// Pops with the query of the site page to open.
+class FinderPage extends StatefulWidget {
+  const FinderPage({super.key, required this.settings, this.token});
+
+  final Settings settings;
+  final String? token;
+
+  @override
+  State<FinderPage> createState() => _FinderPageState();
+}
+
+class _FinderPageState extends State<FinderPage>
+    with SingleTickerProviderStateMixin {
+  final _camera = LabelCameraController();
+
+  /// Null until the user has answered.
+  bool? _cameraAllowed;
+  String? _cameraError;
+  late final _api = Api(widget.settings.server, token: widget.token);
+  final _tracker = LabelTracker();
+  late final Ticker _ticker;
+  final _elapsed = ValueNotifier(Duration.zero);
+  final _query = TextEditingController();
+  final _queryFocus = FocusNode();
+  Size _view = Size.zero;
+
+  Inventory? _inventory;
+  String? _error;
+
+  Timer? _debounce;
+  List<Record> _textHits = const [];
+  List<Record> _smartHits = const [];
+  bool _searching = false;
+  bool _smartFailed = false;
+
+  /// What the camera is looking for; empty when just browsing.
+  List<Record> _targets = const [];
+  Map<int, List<Record>>? _holders;
+
+  /// Whether a matching label is on screen.
+  final _found = ValueNotifier(false);
+  double _zoomStart = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker(_onTick)..start();
+    _load();
+    _askForCamera();
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _ticker.dispose();
+    _camera.dispose();
+    _api.close();
+    _query.dispose();
+    _queryFocus.dispose();
+    _elapsed.dispose();
+    _found.dispose();
+    super.dispose();
+  }
+
+  Future<void> _askForCamera() async {
+    final allowed = (await Permission.camera.request()).isGranted;
+    if (mounted) setState(() => _cameraAllowed = allowed);
+  }
+
+  Future<void> _load() async {
+    setState(() => _error = null);
+    try {
+      final inventory = Inventory(await _api.allRecords());
+      if (mounted) setState(() => _inventory = inventory);
+    } on UnauthorizedException {
+      if (mounted) {
+        setState(() => _error = 'Sign in on the site first, then reopen Find.');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Could not load records: $e');
+    }
+  }
+
+  void _onTick(Duration elapsed) {
+    _tracker.tick(elapsed);
+    final found =
+        _holders != null &&
+        _tracker.labels.any(
+          (l) => _holders!.containsKey(_inventory?.resolve(l.link)?.id),
+        );
+    if (found && !_found.value) HapticFeedback.mediumImpact();
+    _found.value = found;
+    _elapsed.value = elapsed;
+  }
+
+  void _onFrame(ScannedFrame frame) {
+    if (_view.isEmpty || frame.size.isEmpty) return;
+    final sites = widget.settings.labelSites;
+    final detections = <Detection>[];
+    for (final code in frame.codes) {
+      if (parseLabelLink(code.text, sites) case final link?) {
+        detections.add(
+          Detection(link, [
+            for (final c in code.corners) projectToView(c, frame.size, _view),
+          ]),
+        );
+      }
+    }
+    _tracker.detect(detections, _elapsed.value);
+  }
+
+  void _onQuery(String text) {
+    _debounce?.cancel();
+    final query = text.trim();
+    setState(() {
+      _textHits = _inventory?.search(query) ?? const [];
+      _smartHits = const [];
+      _smartFailed = false;
+      _searching = query.isNotEmpty;
+      _targets = const [];
+      _holders = null;
+    });
+    if (query.isEmpty) return;
+    _debounce = Timer(const Duration(milliseconds: 400), () async {
+      List<Record>? hits;
+      try {
+        hits = await _api.search(query);
+      } catch (_) {
+        // Text matches still work without the server.
+      }
+      if (!mounted || _query.text.trim() != query) return;
+      final known = {for (final r in _textHits) r.id};
+      setState(() {
+        _searching = false;
+        _smartFailed = hits == null;
+        _smartHits = [...?hits?.where((r) => !known.contains(r.id))];
+      });
+    });
+  }
+
+  void _seek(List<Record> targets) {
+    if (targets.isEmpty) return;
+    _queryFocus.unfocus();
+    setState(() {
+      _targets = targets;
+      _holders = _inventory!.holdersOf(targets.map((r) => r.id));
+    });
+  }
+
+  void _clear() {
+    _query.clear();
+    _onQuery('');
+  }
+
+  void _onTap(TapUpDetails details) {
+    if (_queryFocus.hasFocus) {
+      _queryFocus.unfocus();
+      return;
+    }
+    final label = _tracker.hitTest(details.localPosition);
+    final record = label == null ? null : _inventory?.resolve(label.link);
+    if (record != null) _showBox(record);
+  }
+
+  Future<void> _showBox(Record box) async {
+    final inventory = _inventory!;
+    final open = await showModalBottomSheet<Map<String, String>>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) {
+        final children = inventory.childrenOf(box.id);
+        return SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(
+                title: Text(
+                  box.name,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                subtitle: Text(
+                  [
+                    if (box.ref != null && box.ref != box.name) box.ref!,
+                    if (inventory.containersOf(box.id).isNotEmpty)
+                      _path(inventory.containersOf(box.id)),
+                    if ((box.description ?? '').isNotEmpty) box.description!,
+                  ].join('\n'),
+                ),
+                trailing: FilledButton(
+                  onPressed: () => Navigator.pop(context, {'r': '${box.id}'}),
+                  child: const Text('Open'),
+                ),
+              ),
+              const Divider(),
+              if (children.isEmpty) const ListTile(title: Text('Empty')),
+              for (final c in children)
+                ListTile(
+                  leading: _holders?.containsKey(c.id) ?? false
+                      ? const Icon(Icons.check_circle, color: hitColor)
+                      : Icon(
+                          inventory.childrenOf(c.id).isEmpty
+                              ? Icons.label_outline
+                              : Icons.inventory_2_outlined,
+                        ),
+                  title: Text(c.name),
+                  trailing: c.quantity == null ? null : Text('×${c.quantity}'),
+                  onTap: () => Navigator.pop(context, inventory.linkTo(c)),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+    if (open != null && mounted) Navigator.pop(context, open);
+  }
+
+  static String _path(List<Record> containers) =>
+      containers.map((r) => r.name).join(' › ');
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: Colors.black,
+    resizeToAvoidBottomInset: false,
+    body: Stack(
+      fit: StackFit.expand,
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) {
+            if (_view != constraints.biggest) {
+              _view = constraints.biggest;
+              _tracker.clear();
+            }
+            return GestureDetector(
+              // The camera view ignores touches, so claim them here.
+              behavior: HitTestBehavior.opaque,
+              onTapUp: _onTap,
+              onScaleStart: (_) => _zoomStart = _camera.zoom.value,
+              onScaleUpdate: (d) {
+                if (d.pointerCount < 2) return;
+                _camera.setZoom(_zoomStart * d.scale);
+              },
+              child: _cameraView(),
+            );
+          },
+        ),
+        if (_inventory case final inventory?)
+          IgnorePointer(
+            child: CustomPaint(
+              painter: FinderOverlay(
+                tracker: _tracker,
+                inventory: inventory,
+                holders: _holders,
+                elapsed: () => _elapsed.value,
+                repaint: _elapsed,
+              ),
+            ),
+          ),
+        SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              children: [
+                _searchBar(),
+                if (_error != null)
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.error_outline),
+                      title: Text(_error!),
+                      trailing: IconButton(
+                        tooltip: 'Retry',
+                        icon: const Icon(Icons.refresh),
+                        onPressed: _load,
+                      ),
+                    ),
+                  )
+                else if (_inventory == null)
+                  const LinearProgressIndicator(),
+                if (_query.text.trim().isNotEmpty && _targets.isEmpty)
+                  Flexible(child: _results())
+                else
+                  const Spacer(),
+                _zoomReset(),
+                if (_targets.isNotEmpty) _status(),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _cameraView() {
+    if (_cameraAllowed == null) return const SizedBox.expand();
+    if (_cameraAllowed! && _cameraError == null) {
+      return LabelCamera(
+        controller: _camera,
+        onFrame: _onFrame,
+        onError: (e) => setState(() => _cameraError = e),
+      );
+    }
+    return Center(
+      child: FilledButton(
+        onPressed: _cameraError == null ? openAppSettings : null,
+        child: Text(_cameraError ?? 'Allow the camera in settings'),
+      ),
+    );
+  }
+
+  Widget _zoomReset() => ValueListenableBuilder(
+    valueListenable: _camera.zoom,
+    builder: (context, zoom, _) => (zoom - 1).abs() < 0.05
+        ? const SizedBox.shrink()
+        : ActionChip(
+            avatar: const Icon(Icons.close),
+            label: Text('${zoom.toStringAsFixed(1)}×'),
+            tooltip: 'Reset zoom',
+            onPressed: () => _camera.setZoom(1),
+          ),
+  );
+
+  Widget _searchBar() => SearchBar(
+    controller: _query,
+    focusNode: _queryFocus,
+    enabled: _inventory != null,
+    hintText: 'Find an item…',
+    leading: const BackButton(),
+    textInputAction: TextInputAction.search,
+    onChanged: _onQuery,
+    onSubmitted: (_) => _seek(_textHits.isNotEmpty ? _textHits : _smartHits),
+    trailing: [
+      if (_query.text.isNotEmpty)
+        IconButton(
+          tooltip: 'Clear',
+          icon: const Icon(Icons.close),
+          onPressed: _clear,
+        ),
+      ValueListenableBuilder(
+        valueListenable: _camera.torch,
+        builder: (context, on, _) => on == null
+            ? const SizedBox.shrink()
+            : IconButton(
+                tooltip: 'Torch',
+                icon: Icon(on ? Icons.flash_on : Icons.flash_off),
+                onPressed: _camera.toggleTorch,
+              ),
+      ),
+    ],
+  );
+
+  Widget _results() {
+    final hits = [..._textHits, ..._smartHits];
+    return Card(
+      child: ListView(
+        shrinkWrap: true,
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        children: [
+          if (_textHits.length > 1)
+            ListTile(
+              leading: const Icon(Icons.select_all),
+              title: Text('Look for all ${_textHits.length} text matches'),
+              onTap: () => _seek(_textHits),
+            ),
+          for (final r in hits)
+            ListTile(
+              title: Text(r.name),
+              subtitle: Text(
+                _path(_inventory!.containersOf(r.id)),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              onTap: () => _seek([r]),
+            ),
+          if (_searching)
+            const LinearProgressIndicator()
+          else if (_smartFailed)
+            const ListTile(title: Text('Smart search unavailable'))
+          else if (hits.isEmpty)
+            const ListTile(title: Text('No matches')),
+        ],
+      ),
+    );
+  }
+
+  Widget _status() {
+    final only = _targets.length == 1 ? _targets.single : null;
+    final containers = only == null
+        ? const <Record>[]
+        : _inventory!.containersOf(only.id);
+    return ValueListenableBuilder(
+      valueListenable: _found,
+      builder: (context, found, _) => Card(
+        child: ListTile(
+          leading: Icon(
+            found ? Icons.check_circle : Icons.search,
+            color: found ? hitColor : null,
+          ),
+          title: Text(only?.name ?? '${_targets.length} matches'),
+          subtitle: Text(
+            [
+              if (containers.isNotEmpty) 'In ${_path(containers)}',
+              found ? 'In view' : 'Not in view – pan across the labels',
+            ].join('\n'),
+          ),
+          onTap: only == null
+              ? null
+              : () => Navigator.pop(context, _inventory!.linkTo(only)),
+          trailing: only == null ? null : const Icon(Icons.open_in_new),
+        ),
+      ),
+    );
+  }
+}
