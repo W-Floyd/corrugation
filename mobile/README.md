@@ -1,7 +1,8 @@
 # Corrugation Flutter client
 
 The new UI, for Android and the web so far; iOS, macOS, and Windows are planned. It browses,
-searches, edits, and takes photos natively. Settings still open the existing site: in a webview on
+searches, edits, and takes photos natively. **Settings** has your own settings and the progress of the
+server's AI jobs. API keys and what only admins can change open the existing site: in a webview on
 phones, as a page on the web.
 
 On Android it also has **Find**, a camera view that names labelled boxes and rings the ones holding

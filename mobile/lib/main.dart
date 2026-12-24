@@ -4,9 +4,9 @@ import 'app_router.dart';
 import 'home_page.dart';
 import 'lan_switch.dart';
 import 'platform.dart';
+import 'server_page.dart';
 import 'session.dart';
 import 'settings.dart';
-import 'settings_page.dart';
 import 'sign_in_page.dart';
 
 Future<void> main() async {
@@ -103,7 +103,7 @@ class _CorrugationAppState extends State<CorrugationApp> {
     final settings = _settings;
     final session = _session;
     if (settings == null || session == null) {
-      return SettingsPage(onSave: _save);
+      return ServerPage(onSave: _save);
     }
     return ListenableBuilder(
       key: ObjectKey(session),
@@ -122,7 +122,7 @@ class _CorrugationAppState extends State<CorrugationApp> {
                   : () => Navigator.push(
                       context,
                       MaterialPageRoute<void>(
-                        builder: (_) => SettingsPage(
+                        builder: (_) => ServerPage(
                           current: settings,
                           address: session.address,
                           onSave: _save,

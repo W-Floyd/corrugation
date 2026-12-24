@@ -36,6 +36,7 @@ class Session extends ChangeNotifier {
   SessionState state = SessionState.checking;
   AuthConfig config = const AuthConfig();
   String username = '';
+  bool admin = false;
   String? error;
   bool _disposed = false;
 
@@ -71,6 +72,7 @@ class Session extends ChangeNotifier {
   Future<void> signOut() async {
     _token = null;
     username = '';
+    admin = false;
     await _saveToken(null);
     await start();
   }
@@ -82,7 +84,9 @@ class Session extends ChangeNotifier {
   /// Only for show, so failing is fine.
   Future<void> _identify() async {
     try {
-      username = await api.username();
+      final me = await api.me();
+      username = me.username;
+      admin = me.admin;
       _set(state);
     } catch (_) {}
   }

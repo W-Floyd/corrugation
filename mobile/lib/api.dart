@@ -121,6 +121,52 @@ class LabelSheet {
       1 + (byColumn ? column * rows + row : row * columns + column);
 }
 
+/// The server's queues of AI work, by what their paths call them.
+enum JobKind {
+  indexing('embeddings'),
+  suggestions('suggestions');
+
+  const JobKind(this.path);
+  final String path;
+}
+
+/// A piece of AI work: indexing a record or a photo for search, or suggesting text for a photo.
+class Job {
+  Job.fromJson(JobKind kind, Map<String, dynamic> json)
+    : id = json['id'] as int,
+      status = json['status'] as String,
+      error = json['errorMsg'] as String? ?? '',
+      model =
+          json[kind == JobKind.indexing ? 'embedModel' : 'ollamaModel']
+              as String,
+      username = json['username'] as String? ?? '',
+      took = switch (json['durationMs']) {
+        final int ms => Duration(milliseconds: ms),
+        _ => null,
+      },
+      record = json['jobType'] == 'record'
+          ? json['targetID'] as int
+          : json['recordID'] as int?,
+      photo = json['jobType'] == 'record'
+          ? null
+          : (json['artifactID'] ?? json['targetID']) as int;
+
+  final int id;
+
+  /// pending, processing, done or failed.
+  final String status;
+  final String error;
+  final String model;
+  final String username;
+  final Duration? took;
+
+  /// Not known for the indexing of a photo.
+  final int? record;
+
+  /// Null for the indexing of a record's text.
+  final int? photo;
+}
+
 class Api {
   Api(
     this.server, {
@@ -299,6 +345,70 @@ class Api {
     );
   }
 
+  /// What everyone gets where [userConfig] says nothing.
+  Future<Map<String, dynamic>> serverConfig() async =>
+      _object(await _get('/api/config/global'));
+
+  /// Holds only what the user has set for themselves.
+  Future<Map<String, dynamic>> userConfig() async =>
+      _object(await _get('/api/config/user'))..remove(r'$schema');
+
+  /// Replaces all of it: what [config] leaves out goes back to the server's.
+  Future<void> saveUserConfig(Map<String, Object?> config) =>
+      _send('PUT', '/api/config/user', config);
+
+  /// The names of the codes the server can read in photos, by their ID.
+  Future<Map<String, String>> codeFormats() async => {
+    for (final f
+        in _object(await _get('/api/capabilities'))['barcodeFormats'] as List)
+      f['value'] as String: f['label'] as String,
+  };
+
+  /// The models at the server's own AI address.
+  Future<List<String>> aiModels() async =>
+      (jsonDecode((await _get('/api/ollama/models')).body) as List)
+          .cast<String>();
+
+  /// Forgets what searches by meaning and by photo know of the user's items.
+  Future<void> clearIndex() => _send('DELETE', '/api/embeddings/user');
+
+  /// The user's jobs, or for an admin [all] users', the active ones first.
+  Future<({List<Job> jobs, int total})> jobs(
+    JobKind kind, {
+    String? status,
+    bool all = false,
+    int limit = 50,
+  }) async {
+    final body = _object(
+      await _get('/api/${kind.path}/jobs', {
+        'status': ?status,
+        if (all) 'all': 'true',
+        'limit': '$limit',
+      }),
+    );
+    return (
+      jobs: [
+        for (final j in body['jobs'] as List? ?? [])
+          Job.fromJson(kind, j as Map<String, dynamic>),
+      ],
+      total: body['total'] as int,
+    );
+  }
+
+  /// Works only while it is pending.
+  Future<void> cancelJob(JobKind kind, int id) =>
+      _send('DELETE', '/api/${kind.path}/jobs/$id');
+
+  Future<void> clearJobs(JobKind kind, String status, {bool all = false}) =>
+      _send('DELETE', '/api/${kind.path}/jobs', null, null, {
+        'status': status,
+        if (all) 'all': 'true',
+      });
+
+  /// Requeues everyone's jobs that say they are being worked on but aren't. For admins.
+  Future<void> resetJobs(JobKind kind) =>
+      _send('POST', '/api/${kind.path}/jobs/reset');
+
   /// Whether a Corrugation server is at [address]. It isn't sent the token.
   Future<bool> answersAt(Uri address) async {
     try {
@@ -315,8 +425,13 @@ class Api {
   Future<AuthConfig> authConfig() async =>
       AuthConfig.fromJson(_object(await _get('/api/auth/config')));
 
-  Future<String> username() async =>
-      _object(await _get('/api/me'))['username'] as String? ?? '';
+  Future<({String username, bool admin})> me() async {
+    final body = _object(await _get('/api/me'));
+    return (
+      username: body['username'] as String? ?? '',
+      admin: body['isAdmin'] == true,
+    );
+  }
 
   /// Returns the token to use from then on.
   Future<String> signInAs(String username) async {
@@ -359,12 +474,14 @@ class Api {
     String method,
     String path, [
     Map<String, Object?>? body,
-    String type = 'application/json',
+    String? type,
+    Map<String, String>? query,
   ]) async {
-    final request = http.Request(method, _uri(path))..headers.addAll(headers);
+    final request = http.Request(method, _uri(path, query))
+      ..headers.addAll(headers);
     if (body != null) {
       request
-        ..headers['Content-Type'] = type
+        ..headers['Content-Type'] = type ?? 'application/json'
         ..body = jsonEncode(body);
     }
     return _check(

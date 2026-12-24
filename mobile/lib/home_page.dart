@@ -206,6 +206,21 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  void _openSettings() {
+    _textFocus.unfocus();
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => SettingsPage(
+          settings: widget.settings,
+          onSettings: widget.onSettings,
+          session: widget.session,
+          store: _store,
+        ),
+      ),
+    );
+  }
+
   Future<void> _find([Record? target]) async {
     _textFocus.unfocus();
     final link = await Navigator.push<Query>(
@@ -336,25 +351,10 @@ class _HomePageState extends State<HomePage> {
         child: const Text('Print labels'),
       ),
       MenuItemButton(
-        leadingIcon: const Icon(Icons.tune),
-        onPressed: () => _openSite(const {}, path: '/settings'),
-        child: const Text('Site settings'),
+        leadingIcon: const Icon(Icons.settings_outlined),
+        onPressed: _openSettings,
+        child: const Text('Settings'),
       ),
-      if (fixedServer == null)
-        MenuItemButton(
-          leadingIcon: const Icon(Icons.dns_outlined),
-          onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute<void>(
-              builder: (_) => SettingsPage(
-                current: widget.settings,
-                address: widget.session.address,
-                onSave: widget.onSettings,
-              ),
-            ),
-          ),
-          child: const Text('Server'),
-        ),
       if (widget.session.token != null)
         MenuItemButton(
           leadingIcon: const Icon(Icons.logout),

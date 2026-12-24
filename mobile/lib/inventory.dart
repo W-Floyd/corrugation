@@ -195,7 +195,15 @@ class Inventory {
   final Map<String, Record> _byRef = {};
   final Map<int, List<Record>> _children = {};
 
+  late final Map<int, Record> _byPhoto = {
+    for (final r in _byId.values)
+      for (final photo in r.photos) photo: r,
+  };
+
   Record? operator [](int id) => _byId[id];
+
+  /// The record a photo is of.
+  Record? withPhoto(int photo) => _byPhoto[photo];
 
   Record? resolve(LabelLink link) =>
       link.id != null ? _byId[link.id] : _byRef[link.ref];

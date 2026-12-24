@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'api.dart';
+import 'discard.dart';
 import 'inventory.dart';
 import 'new_photo.dart';
 import 'photo.dart';
@@ -217,23 +218,7 @@ class _EditPageState extends State<EditPage> {
 
   Future<void> _onBack() async {
     if (_saving) return;
-    final discard = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Discard your changes?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Keep editing'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Discard'),
-          ),
-        ],
-      ),
-    );
-    if (discard == true && mounted) Navigator.pop(context);
+    if (await confirmDiscard(context) && mounted) Navigator.pop(context);
   }
 
   static final _number = RegExp(r'^\d+$');

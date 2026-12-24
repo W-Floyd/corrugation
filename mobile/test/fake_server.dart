@@ -56,6 +56,12 @@ class FakeServer {
   final failing = <String>{};
   int nextPhoto = 100;
   Map<String, Object?> suggestion = {'status': 'pending'};
+  Map<String, Object?> userConfig = {};
+  bool admin = false;
+  Map<String, List<Map<String, Object?>>> jobs = {
+    'embeddings': [],
+    'suggestions': [],
+  };
   FakeSocket socket = FakeSocket();
 
   /// What it was reached as.
@@ -79,6 +85,24 @@ class FakeServer {
       return json({'title': 'Broken'}, 500);
     }
     final id = int.tryParse(path.split('/').last);
+    if (path.endsWith('/jobs') || path.contains('/jobs/')) {
+      final kind = jobs[path.split('/')[2]]!;
+      if (request.method == 'DELETE') {
+        writes.last = '${request.method} $path ${request.url.query}'.trim();
+        kind.removeWhere(
+          (j) => id == null ? j['status'] == query['status'] : j['id'] == id,
+        );
+      }
+      if (request.method != 'GET') return http.Response('', 204);
+      final found = [
+        for (final j in kind)
+          if (query['status'] == null || j['status'] == query['status']) j,
+      ];
+      return json({
+        'jobs': found.take(int.parse(query['limit']!)).toList(),
+        'total': found.length,
+      });
+    }
     if (path.startsWith('/api/record/') && id != null) {
       return json(_change(request, id));
     }
@@ -135,8 +159,32 @@ class FakeServer {
           'sheets': 1,
           'warnings': ['CZM1: may not scan'],
         });
+      case '/api/config/global':
+        return json({
+          'infinityTextModel': 'bge',
+          'infinityTextQueryPrefix': 'query: ',
+          'enabledBarcodeFormats': ['QR_CODE'],
+          'ollamaNumCtx': 4096,
+          'ollamaSuggestPrompt': 'Name it.',
+        });
+      case '/api/config/user':
+        if (request.method == 'PUT') {
+          userConfig = jsonDecode(request.body) as Map<String, Object?>;
+        }
+        return json({r'$schema': 'x', ...userConfig});
+      case '/api/capabilities':
+        return json({
+          'barcodeFormats': [
+            {'value': 'QR_CODE', 'label': 'QR Code'},
+            {'value': 'EAN_13', 'label': 'EAN-13'},
+          ],
+        });
+      case '/api/ollama/models':
+        return json(['llava', 'moondream']);
+      case '/api/embeddings/user':
+        return http.Response('', 204);
       case '/api/me':
-        return json({'username': 'me'});
+        return json({'username': 'me', 'isAdmin': admin});
       case '/api/auth/config':
         return json({'enabled': true});
     }
