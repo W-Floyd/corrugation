@@ -1,1 +1,4 @@
+if ! git diff --cached --quiet --diff-filter=d -- frontend/src/assets/favicon.svg scripts/app-icons.sh; then
+    scripts/app-icons.sh || exit 1
+fi
 cd frontend && npx lint-staged && npm run type-check
