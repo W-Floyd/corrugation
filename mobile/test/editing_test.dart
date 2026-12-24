@@ -198,7 +198,10 @@ void main() {
     expect(server.writes, isEmpty);
   });
 
-  testWidgets('AI fills blanks, and offers the rest', (tester) async {
+  testWidgets('AI suggestions change nothing until used', (tester) async {
+    tester.view.physicalSize = const Size(700, 2000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await open(
       tester,
       before: () => server.records.last['Artifacts'] = [
@@ -207,7 +210,7 @@ void main() {
     );
     await details(tester, 'Kitchen');
     await tap(tester, find.text('Edit'));
-    await tap(tester, find.text('Fill in with AI'));
+    await tap(tester, find.text('Suggest with AI'));
     expect(find.textContaining('Looking at the photo'), findsOneWidget);
     server
       ..suggestion = {
@@ -219,12 +222,37 @@ void main() {
       ..socket.incoming.add('suggestion_progress:3:artifact:7');
     await tester.pumpAndSettle();
     expect(find.textContaining('Looking at the photo'), findsNothing);
-    expect(field('Steel'), findsOneWidget);
-    expect(field('1'), findsOneWidget);
-    expect(field('Kitchen'), findsOneWidget);
-    await tap(tester, find.text('Use'));
-    expect(field('Sink'), findsOneWidget);
-    expect(find.text('Use'), findsNothing);
+    List<String> values() => [
+      for (final e in tester.widgetList<EditableText>(
+        find.byType(EditableText),
+      ))
+        e.controller.text,
+    ];
+    final before = values();
+    expect(before, contains('Kitchen'));
+    for (final text in ['Sink', 'Steel', '1']) {
+      expect(before, isNot(contains(text)));
+      expect(find.text(text), findsOneWidget);
+    }
+    expect(find.text('Before'), findsNWidgets(3));
+    expect(find.text('Kitchen'), findsNWidgets(2));
+    expect(find.text('Blank'), findsNWidgets(2));
+
+    await tap(tester, find.text('Use').first);
+    expect(values(), containsAll(['Sink']));
+    expect(values(), isNot(contains('Steel')));
+    await tap(tester, find.text('Use all'));
+    expect(values(), containsAll(['Sink', 'Steel', '1']));
+    expect(find.text('AI suggestions'), findsNothing);
+
+    await tap(tester, find.text('Suggest with AI'));
+    expect(find.text('The AI suggests no changes'), findsOneWidget);
+    await tester.enterText(field('Sink'), 'Tap');
+    await tester.pump();
+    await tap(tester, find.text('Dismiss'));
+    expect(find.text('AI suggestions'), findsNothing);
+    expect(values(), contains('Tap'));
+    expect(server.writes, isEmpty);
   });
 
   testWidgets('AI looks at a photo not saved yet', (tester) async {
@@ -232,8 +260,10 @@ void main() {
     server.suggestion = {'name': 'Sink', 'description': ''};
     await tap(tester, find.byTooltip('New item'));
     await tap(tester, find.text('Choose photos'));
-    await tap(tester, find.text('Fill in with AI'));
+    await tap(tester, find.text('Suggest with AI'));
     expect(server.writes, ['POST /api/suggest <photo>']);
+    expect(field('Sink'), findsNothing);
+    await tap(tester, find.text('Use'));
     expect(field('Sink'), findsOneWidget);
   });
 

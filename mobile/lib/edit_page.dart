@@ -33,6 +33,8 @@ class EditPage extends StatefulWidget {
   State<EditPage> createState() => _EditPageState();
 }
 
+typedef _Change = ({String label, TextEditingController field, String text});
+
 class _EditPageState extends State<EditPage> {
   late final _record = widget.record;
   late final _before = _record == null
@@ -130,6 +132,7 @@ class _EditPageState extends State<EditPage> {
     setState(() {
       _suggesting = true;
       _suggestError = null;
+      _suggestion = null;
     });
     final saved = _photos.where((id) => !_removed.contains(id)).firstOrNull;
     // Set first, so that news arriving during the request isn't missed.
@@ -143,7 +146,10 @@ class _EditPageState extends State<EditPage> {
         found = await _api.suggest(photo.bytes, photo.name, type: photo.type);
       }
       if (!mounted) return;
-      if (found != null) _fillBlanks(found);
+      if (found != null) {
+        _awaited = null;
+        _suggestion = found;
+      }
     } catch (e) {
       _awaited = null;
       _suggestError = 'No suggestion: $e';
@@ -151,12 +157,22 @@ class _EditPageState extends State<EditPage> {
     if (mounted) setState(() => _suggesting = false);
   }
 
-  void _fillBlanks(Suggestion s) {
-    _awaited = null;
-    _suggestion = s;
-    if (_title.text.trim().isEmpty) _title.text = s.title;
-    if (_description.text.trim().isEmpty) _description.text = s.description;
-    if (_quantity.text.isEmpty) _quantity.text = '${s.quantity ?? ''}';
+  /// What the suggestion would change.
+  List<_Change> get _changes => [
+    if (_suggestion case final s?)
+      for (final c in [
+        (label: 'Name', field: _title, text: s.title.trim()),
+        (label: 'Quantity', field: _quantity, text: '${s.quantity ?? ''}'),
+        (label: 'Description', field: _description, text: s.description.trim()),
+      ])
+        if (c.text.isNotEmpty && c.text != c.field.text.trim()) c,
+  ];
+
+  void _use(Iterable<_Change> changes) {
+    for (final c in changes) {
+      c.field.text = c.text;
+    }
+    if (_changes.isEmpty) setState(() => _suggestion = null);
   }
 
   Future<void> _save() async {
@@ -316,7 +332,7 @@ class _EditPageState extends State<EditPage> {
                                 ? null
                                 : _suggest,
                             icon: const Icon(Icons.auto_awesome_outlined),
-                            label: const Text('Fill in with AI'),
+                            label: const Text('Suggest with AI'),
                           ),
                       ],
                     ),
@@ -459,37 +475,109 @@ class _EditPageState extends State<EditPage> {
     ),
   );
 
-  List<Widget> _suggestions() {
-    final s = _suggestion;
-    Widget offer(String text, TextEditingController field) => ListTile(
-      contentPadding: EdgeInsets.zero,
-      dense: true,
-      leading: const Icon(Icons.auto_awesome_outlined),
-      title: Text(text),
-      trailing: TextButton(
-        onPressed: () => field.text = text,
-        child: const Text('Use'),
+  List<Widget> _suggestions() => [
+    if (_suggesting || _awaited != null)
+      const Padding(
+        padding: EdgeInsets.only(top: 8),
+        child: Text('Looking at the photo. You can review what it suggests.'),
+      ),
+    if (_suggestError != null)
+      Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Text(_suggestError!),
+      ),
+    if (_suggestion != null) _review(),
+  ];
+
+  Widget _review() {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final changes = _changes;
+    return Card.outlined(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              changes.isEmpty ? 'The AI suggests no changes' : 'AI suggestions',
+              style: theme.textTheme.titleSmall,
+            ),
+            for (final c in changes)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            c.label,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: muted,
+                            ),
+                          ),
+                          for (final (side, text) in [
+                            ('Before', c.field.text.trim()),
+                            ('After', c.text),
+                          ])
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  SizedBox(
+                                    width: 56,
+                                    child: Text(
+                                      side,
+                                      style: TextStyle(color: muted),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: Text(
+                                      text.isEmpty ? 'Blank' : text,
+                                      style: text.isEmpty
+                                          ? TextStyle(
+                                              color: muted,
+                                              fontStyle: FontStyle.italic,
+                                            )
+                                          : null,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => _use([c]),
+                      child: const Text('Use'),
+                    ),
+                  ],
+                ),
+              ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Wrap(
+                children: [
+                  TextButton(
+                    onPressed: () => setState(() => _suggestion = null),
+                    child: const Text('Dismiss'),
+                  ),
+                  if (changes.length > 1)
+                    TextButton(
+                      onPressed: () => _use(changes),
+                      child: const Text('Use all'),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
-    return [
-      if (_suggesting || _awaited != null)
-        const Padding(
-          padding: EdgeInsets.only(top: 8),
-          child: Text('Looking at the photo. Blank fields fill in when done.'),
-        ),
-      if (_suggestError != null)
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Text(_suggestError!),
-        ),
-      // What didn't go into a blank.
-      if (s != null)
-        for (final (text, field) in [
-          (s.title, _title),
-          (s.description, _description),
-          ('${s.quantity ?? ''}', _quantity),
-        ])
-          if (text.isNotEmpty && text != field.text) offer(text, field),
-    ];
   }
 }
