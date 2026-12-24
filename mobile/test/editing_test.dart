@@ -346,6 +346,49 @@ void main() {
     expect(find.textContaining('look like'), findsNothing);
   });
 
+  testWidgets('results start at the top, and Back returns to the item', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      before: () {
+        server.records = [
+          for (var i = 1; i <= 60; i++)
+            {
+              'ID': i,
+              'Title': 'Item $i',
+              'Artifacts': [
+                {'ID': i},
+              ],
+            },
+        ];
+        server.hits = [for (var i = 1; i <= 60; i++) i];
+      },
+    );
+    Future<void> scrollTo40() async {
+      await tester.dragUntilVisible(
+        find.text('Item 40'),
+        find.byType(CustomScrollView),
+        const Offset(0, -300),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await scrollTo40();
+    await details(tester, 'Item 40');
+    await tap(tester, find.text('Find similar'));
+    expect(find.text('Item 1').hitTestable(), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Item 40').hitTestable(), findsOneWidget);
+
+    router.open({'q': 'item'});
+    await tester.pumpAndSettle();
+    await scrollTo40();
+    await tap(tester, find.text('Meaning'));
+    expect(find.text('Item 1').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('searches by photo', (tester) async {
     await open(tester);
     await tap(tester, find.byTooltip('Search by photo'));

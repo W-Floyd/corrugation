@@ -436,7 +436,14 @@ class _HomePageState extends State<HomePage> {
               MediaQuery.textScalerOf(context).scale(RecordCard.textHeight);
           _scrollTo(place.selected, records, columns, height + _gap);
           return CustomScrollView(
-            key: PageStorageKey('${place.id} $_query'),
+            // Remembers how far down each list was, so each needs its own.
+            key: PageStorageKey((
+              place.id,
+              _query,
+              _router.query['like'],
+              _router.query['photo'],
+              _search.active ? (_search.kinds, _search.everywhere) : null,
+            )),
             controller: _scroll,
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
