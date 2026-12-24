@@ -56,10 +56,14 @@ class FakeServer {
   final failing = <String>{};
   int nextPhoto = 100;
   Map<String, Object?> suggestion = {'status': 'pending'};
-  final socket = FakeSocket();
+  FakeSocket socket = FakeSocket();
+
+  /// What it was reached as.
+  final hosts = <String>{};
   String? saved = 'tok';
 
   Future<http.Response> answer(http.Request request) async {
+    hosts.add(request.url.host);
     final query = request.url.queryParameters;
     http.Response json(Object? body, [int status = 200]) =>
         http.Response(jsonEncode(body), status);

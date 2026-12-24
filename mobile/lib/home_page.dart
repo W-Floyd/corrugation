@@ -78,11 +78,21 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _router.addListener(_follow);
+    _address = widget.session.address;
+    widget.session.addListener(_followAddress);
     _store
       ..addListener(_follow)
       ..start();
     _lifecycle = AppLifecycleListener(onResume: _store.resume);
     _actions.recoverPhotos();
+  }
+
+  late Uri _address;
+
+  void _followAddress() {
+    if (_address == widget.session.address) return;
+    _address = widget.session.address;
+    _store.reconnect();
   }
 
   /// The record a search for similar ones began from.
@@ -92,6 +102,7 @@ class _HomePageState extends State<HomePage> {
   void dispose() {
     _debounce?.cancel();
     _router.removeListener(_follow);
+    widget.session.removeListener(_followAddress);
     _lifecycle.dispose();
     _search.dispose();
     _suggestions.dispose();
@@ -310,6 +321,7 @@ class _HomePageState extends State<HomePage> {
             MaterialPageRoute<void>(
               builder: (_) => SettingsPage(
                 current: widget.settings,
+                address: widget.session.address,
                 onSave: widget.onSettings,
               ),
             ),

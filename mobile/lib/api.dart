@@ -99,7 +99,8 @@ class Api {
   }) : _token = token ?? (() => null),
        _client = client ?? http.Client();
 
-  final Uri server;
+  /// May change, when the same server is reached another way.
+  Uri server;
   final String? Function() _token;
   final void Function()? onUnauthorized;
   final http.Client _client;
@@ -234,6 +235,19 @@ class Api {
   }) async => Suggestion.fromJson(
     _object(await _upload('/api/suggest', photo, name, type: type)),
   );
+
+  /// Whether a Corrugation server is at [address]. It isn't sent the token.
+  Future<bool> answersAt(Uri address) async {
+    try {
+      final response = await _client
+          .get(address.replace(path: '/api/auth/config'))
+          .timeout(const Duration(seconds: 3));
+      return response.statusCode == 200 &&
+          _object(response).containsKey('enabled');
+    } catch (_) {
+      return false;
+    }
+  }
 
   Future<AuthConfig> authConfig() async =>
       AuthConfig.fromJson(_object(await _get('/api/auth/config')));

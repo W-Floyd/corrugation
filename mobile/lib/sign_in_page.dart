@@ -47,7 +47,7 @@ class _SignInPageState extends State<SignInPage> {
   Future<void> _withBrowser() async {
     if (signInOnSite()) return;
     try {
-      final signIn = _signIn = await SignIn.start(_session.server);
+      final signIn = _signIn = await SignIn.start(_session.address);
       // Neither mode names a browser, so the system uses the default one.
       final opened = await launchUrl(
         signIn.authorizationUrl,
@@ -104,7 +104,7 @@ class _SignInPageState extends State<SignInPage> {
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.headlineMedium,
                 ),
-                Text(_session.server.host, textAlign: TextAlign.center),
+                Text(_session.address.host, textAlign: TextAlign.center),
                 const SizedBox(height: 12),
                 if (!reachable) ...[
                   Text(

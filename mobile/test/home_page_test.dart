@@ -184,6 +184,28 @@ void main() {
     expect(find.text('Attic'), findsOneWidget);
   });
 
+  testWidgets('follows the server to another address, form and all', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.tap(find.byTooltip('New item'));
+    await tester.pumpAndSettle();
+    server.records.add({'ID': 5, 'Title': 'Attic'});
+    server.hosts.clear();
+    server.socket = FakeSocket();
+    session.useAddress(Uri.parse('http://10.0.0.2:8083'));
+    await tester.pumpAndSettle();
+    expect(server.hosts, {'10.0.0.2'});
+    expect(find.text('New item'), findsOneWidget);
+    await back(tester);
+    expect(find.text('Attic'), findsOneWidget);
+    // Live updates come from there too.
+    server.records.add({'ID': 6, 'Title': 'Shed'});
+    server.socket.incoming.add('update');
+    await tester.pumpAndSettle();
+    expect(find.text('Shed'), findsOneWidget);
+  });
+
   testWidgets('keeps the records when the server goes away', (tester) async {
     await open(tester);
     server.recordsStatus = 502;

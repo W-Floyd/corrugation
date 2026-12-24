@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_router.dart';
 import 'home_page.dart';
+import 'lan_switch.dart';
 import 'platform.dart';
 import 'session.dart';
 import 'settings.dart';
@@ -37,6 +38,8 @@ class CorrugationApp extends StatefulWidget {
 class _CorrugationAppState extends State<CorrugationApp> {
   late Settings? _settings = widget.initial?.settings;
   Session? _session;
+  LanSwitch? _lan;
+  late final AppLifecycleListener _lifecycle;
   late final _router = AppRouter(
     pageBuilder: () => MaterialPage(child: Builder(builder: _page)),
   );
@@ -46,11 +49,18 @@ class _CorrugationAppState extends State<CorrugationApp> {
     super.initState();
     if (widget.initial case (:final settings, :final token)?) {
       _connect(settings, token);
+      _followWifi(settings);
     }
+    _lifecycle = AppLifecycleListener(
+      onHide: () => _lan?.stop(),
+      onShow: () => _lan?.start(),
+    );
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
+    _lan?.stop();
     _session?.dispose();
     _router.dispose();
     super.dispose();
@@ -66,6 +76,11 @@ class _CorrugationAppState extends State<CorrugationApp> {
     _session!.start();
   }
 
+  void _followWifi(Settings settings) {
+    _lan?.stop();
+    _lan = LanSwitch(_session!, settings, wifiNames: wifiNames)..start();
+  }
+
   void _onSession() {
     // Nothing opened over the home page outlives being signed in.
     if (_session!.state == SessionState.signedOut) {
@@ -78,6 +93,7 @@ class _CorrugationAppState extends State<CorrugationApp> {
     final moved = settings.server != _settings?.server;
     final token = moved ? await readToken(settings.server) : null;
     if (moved) _connect(settings, token);
+    _followWifi(settings);
     _settings = settings;
     // A record on one server is some other record on the next.
     moved ? _router.reset() : _router.refresh();
@@ -106,8 +122,11 @@ class _CorrugationAppState extends State<CorrugationApp> {
                   : () => Navigator.push(
                       context,
                       MaterialPageRoute<void>(
-                        builder: (_) =>
-                            SettingsPage(current: settings, onSave: _save),
+                        builder: (_) => SettingsPage(
+                          current: settings,
+                          address: session.address,
+                          onSave: _save,
+                        ),
                       ),
                     ),
             ),

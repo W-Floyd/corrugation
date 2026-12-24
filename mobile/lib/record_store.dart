@@ -31,6 +31,7 @@ class RecordStore extends ChangeNotifier {
   WebSocketChannel? _socket;
   Timer? _retry;
   int _loads = 0;
+  int _listens = 0;
   Future<void>? _newest;
   bool _disposed = false;
 
@@ -64,23 +65,32 @@ class RecordStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Follows the server to another address.
+  void reconnect() {
+    reload();
+    _socket?.sink.close();
+    _listen();
+  }
+
   Future<void> _listen() async {
+    final listen = ++_listens;
     _retry?.cancel();
     if (_disposed) return;
     final socket = _socket = _connect(api.liveUpdates);
     try {
       await socket.ready;
+      if (listen != _listens) return;
       // Whatever changed while it was down.
       if (_reconnecting) reload();
       _reconnecting = true;
       await for (final message in socket.stream) {
-        if (_disposed) return;
+        if (_disposed || listen != _listens) return;
         if (message is String) _onMessage(message);
       }
     } catch (_) {
       // Retried below, like a normal close.
     }
-    if (_disposed) return;
+    if (_disposed || listen != _listens) return;
     _socket = null;
     _reconnecting = true;
     _retry = Timer(const Duration(seconds: 3), _listen);

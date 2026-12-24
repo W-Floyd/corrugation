@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -17,6 +19,42 @@ final canFindByCamera = Platform.isAndroid;
 
 /// Whether the existing site can be shown, and signed in to, inside the app.
 final hasSiteView = Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
+
+/// Whether the app can tell which Wi-Fi it is on.
+final canReadWifi = Platform.isAndroid;
+
+/// The name of the Wi-Fi now and as it changes; null when on none, or not allowed to know.
+Stream<String?> wifiNames() =>
+    const EventChannel('corrugation/wifi').receiveBroadcastStream().cast();
+
+/// Asks for what reading the Wi-Fi's name takes. Completes with what is missing, if anything.
+Future<String?> askToReadWifi() async {
+  if (!(await Permission.locationWhenInUse.request()).isGranted) {
+    return 'Android only tells apps with location permission';
+  }
+  return null;
+}
+
+/// Completes with the name of the Wi-Fi, or why there is none.
+Future<({String? name, String? problem})> readWifi() async {
+  if (await askToReadWifi() case final problem?) {
+    return (name: null, problem: problem);
+  }
+  if (!await Permission.locationWhenInUse.serviceStatus.isEnabled) {
+    return (name: null, problem: 'Turn on location for Android to tell');
+  }
+  final name = await const EventChannel('corrugation/wifi/now')
+      .receiveBroadcastStream()
+      .cast<String?>()
+      .first
+      .timeout(const Duration(seconds: 3), onTimeout: () => null);
+  return (
+    name: name,
+    problem: name == null
+        ? 'Not on Wi-Fi, or allowed only approximate location'
+        : null,
+  );
+}
 
 // Kept per server, so a token can't reach a server it isn't from.
 String _key(Uri server) => 'token:${server.origin}';
@@ -41,7 +79,7 @@ Future<void> openSite(
   String path = '/',
   Query query = const {},
 }) async {
-  final url = session.server.replace(
+  final url = session.address.replace(
     path: path,
     queryParameters: query.isEmpty ? null : query,
   );
@@ -64,6 +102,7 @@ Future<void> signInHere(BuildContext context, Session session) =>
       MaterialPageRoute<void>(
         builder: (_) => SitePage(
           session: session,
+          // Sign-in providers only return to addresses they know.
           url: session.server.replace(path: '/login'),
           signingIn: true,
         ),

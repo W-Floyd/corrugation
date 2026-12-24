@@ -16,6 +16,15 @@ const canFindByCamera = false;
 
 const hasSiteView = false;
 
+const canReadWifi = false;
+
+Stream<String?> wifiNames() => const Stream.empty();
+
+Future<String?> askToReadWifi() async => null;
+
+Future<({String? name, String? problem})> readWifi() async =>
+    (name: null, problem: null);
+
 // Shared with the existing site, so signing in to either does for both.
 const _key = 'auth_token';
 

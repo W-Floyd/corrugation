@@ -37,7 +37,8 @@ class _SitePageState extends State<SitePage> {
   Completer<void>? _origin = Completer();
   bool _closing = false;
 
-  Uri get _server => widget.session.server;
+  /// Fixed for as long as the page is open, unlike the session's address.
+  late final _server = Uri.parse(widget.url.origin);
 
   @override
   void initState() {

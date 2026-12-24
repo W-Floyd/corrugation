@@ -21,7 +21,12 @@ class Session extends ChangeNotifier {
     );
   }
 
+  /// The server's normal address, which its token is kept under.
   final Uri server;
+
+  /// Where it is being reached now.
+  Uri get address => api.server;
+
   final Future<void> Function(String? token) _saveToken;
   late final Api api;
 
@@ -47,6 +52,14 @@ class Session extends ChangeNotifier {
       error = '$e';
       _set(SessionState.unreachable);
     }
+  }
+
+  void useAddress(Uri address) {
+    if (_disposed || address == this.address) return;
+    api.server = address;
+    state == SessionState.ready || state == SessionState.signedOut
+        ? notifyListeners()
+        : start();
   }
 
   Future<void> signIn(String token) async {
