@@ -182,14 +182,11 @@ class _HomePageState extends State<HomePage> {
       record: record,
       inventory: _store.inventory!,
       api: _store.api,
-      suggestion: _suggestionFor(record),
+      suggestion: _suggestions.of(record),
       onAction: (action) => _actions.run(action, record),
     );
     if (link != null && mounted) _open(link);
   }
-
-  Suggestion? _suggestionFor(Record r) =>
-      r.blank && r.photos.isNotEmpty ? _suggestions[r.photos.first] : null;
 
   Future<void> _openSite(Query query, {String path = '/'}) =>
       openSite(context, widget.session, query: query, path: path);
@@ -518,10 +515,7 @@ class _HomePageState extends State<HomePage> {
                           ? pathOf(inventory.containersOf(r.id))
                           : null,
                       selected: r.id == place.selected?.id,
-                      suggested: switch (_suggestionFor(r)?.title) {
-                        final title? when title.isNotEmpty => title,
-                        _ => null,
-                      },
+                      suggested: _suggestions.nameFor(r),
                       suggesting:
                           r.blank &&
                           r.photos.isNotEmpty &&

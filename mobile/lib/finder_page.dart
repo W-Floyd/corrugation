@@ -13,6 +13,7 @@ import 'label_tracker.dart';
 import 'look_alikes.dart';
 import 'record_store.dart';
 import 'settings.dart';
+import 'suggestions.dart';
 
 /// Live camera view that names labelled boxes and points out those holding the item searched for.
 ///
@@ -64,6 +65,7 @@ class _FinderPageState extends State<FinderPage>
   /// Where the item itself may be, going by its photos.
   final _lookAlikes = LookAlikes();
   final _maybe = ValueNotifier(false);
+  late final _suggestions = Suggestions(widget.store);
   String? _lookError;
 
   /// Whether a matching label is on screen.
@@ -75,8 +77,9 @@ class _FinderPageState extends State<FinderPage>
     super.initState();
     _ticker = createTicker(_onTick)..start();
     widget.store.addListener(_onRecords);
+    _suggestions.addListener(_onSuggestion);
     if (widget.target case final target?) {
-      _query.text = target.name;
+      _query.text = _nameOf(target);
       _targets = [target];
       _holders = _inventory?.holdersOf([target.id]);
       _lookFor(target);
@@ -90,6 +93,7 @@ class _FinderPageState extends State<FinderPage>
     _ticker.dispose();
     _camera.dispose();
     widget.store.removeListener(_onRecords);
+    _suggestions.dispose();
     _query.dispose();
     _queryFocus.dispose();
     _elapsed.dispose();
@@ -107,6 +111,17 @@ class _FinderPageState extends State<FinderPage>
     // What holds the targets may have changed.
     if (_targets.isNotEmpty) {
       _holders = _inventory?.holdersOf(_targets.map((r) => r.id));
+    }
+  });
+
+  String _nameOf(Record r) => _suggestions.nameFor(r) ?? r.name;
+
+  void _onSuggestion() => setState(() {
+    final target = widget.target;
+    if (target != null &&
+        _targets.singleOrNull?.id == target.id &&
+        _query.text == target.name) {
+      _query.text = _nameOf(target);
     }
   });
 
@@ -314,7 +329,10 @@ class _FinderPageState extends State<FinderPage>
                 inventory: inventory,
                 holders: _holders,
                 lookAlikes: _lookAlikes,
-                sought: _targets.singleOrNull?.name,
+                sought: switch (_targets) {
+                  [final only] => _nameOf(only),
+                  _ => null,
+                },
                 elapsed: () => _elapsed.value,
                 repaint: _elapsed,
               ),
@@ -432,7 +450,7 @@ class _FinderPageState extends State<FinderPage>
             ),
           for (final r in hits)
             ListTile(
-              title: Text(r.name),
+              title: Text(_nameOf(r)),
               subtitle: Text(
                 _path(_inventory!.containersOf(r.id)),
                 maxLines: 1,
@@ -451,6 +469,35 @@ class _FinderPageState extends State<FinderPage>
     );
   }
 
+  /// How to go about finding [only], or all targets.
+  String _hint(Record? only) {
+    bool labelled(Record r) => (r.ref ?? '').trim().isNotEmpty;
+    if (only == null) {
+      return _holders!.keys.map((id) => _inventory![id]!).any(labelled)
+          ? 'Not in view – pan across the labels'
+          : 'None of them, nor what they are in, has a label to look for';
+    }
+    final labels = [
+      if (labelled(only)) only.ref!.trim(),
+      ?_inventory!
+          .containersOf(only.id)
+          .where(labelled)
+          .lastOrNull
+          ?.ref!
+          .trim(),
+    ].join(' or ');
+    final recognisable = only.photos.isNotEmpty && _lookError == null;
+    return switch ((recognisable, labels.isNotEmpty)) {
+      (true, true) => 'Not in view – look for label $labels, or the item',
+      (false, true) => 'Not in view – look for label $labels',
+      (true, false) => 'Not spotted yet – pan slowly, or move closer',
+      (false, false) =>
+        only.photos.isEmpty
+            ? 'It has no label or photo to find it by'
+            : 'It has no label to look for',
+    };
+  }
+
   Widget _status() {
     final only = _targets.length == 1 ? _targets.single : null;
     final containers = only == null
@@ -466,7 +513,9 @@ class _FinderPageState extends State<FinderPage>
               found ? Icons.check_circle : Icons.search,
               color: found ? hitColor : null,
             ),
-            title: Text(only?.name ?? '${_targets.length} matches'),
+            title: Text(
+              only == null ? '${_targets.length} matches' : _nameOf(only),
+            ),
             subtitle: Text(
               [
                 if (containers.isNotEmpty) 'In ${_path(containers)}',
@@ -474,7 +523,7 @@ class _FinderPageState extends State<FinderPage>
                     ? 'In view'
                     : _maybe.value
                     ? 'Dashed circles look like it, but may not be it'
-                    : 'Not in view – pan across the labels',
+                    : _hint(only),
                 if (_lookError != null) 'Can’t compare its photos: $_lookError',
               ].join('\n'),
             ),

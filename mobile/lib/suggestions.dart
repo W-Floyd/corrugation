@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'api.dart';
+import 'inventory.dart';
 import 'record_store.dart';
 
 /// The AI's suggestions for the photos asked about, fetched as they are and kept current.
@@ -28,6 +29,16 @@ class Suggestions extends ChangeNotifier {
     }
     return _known[photo];
   }
+
+  /// For a record that says nothing itself.
+  Suggestion? of(Record r) =>
+      r.blank && r.photos.isNotEmpty ? this[r.photos.first] : null;
+
+  /// The AI's name for a record without one.
+  String? nameFor(Record r) => switch (of(r)?.title) {
+    final title? when title.isNotEmpty => title,
+    _ => null,
+  };
 
   /// Whether the server is still working on the first one for [photo].
   bool pending(int photo) => _pending.contains(photo);
