@@ -27,7 +27,7 @@ type Options struct {
 	OIDCClientID               string `help:"OAuth2 client ID registered in Authentik"`
 	OIDCInsecureSkipVerify     bool   `help:"Skip TLS certificate verification for OIDC discovery and JWKS requests"`
 	LogLevel                   string `help:"Log level: silent, error, warn, info" default:"warn"`
-	BackupCount                        int  `help:"Number of startup database backups to keep (0 to disable)" default:"5"`
+	BackupCount                        int  `help:"Number of database backups to keep, made on startup once a day or on a new build (0 to disable)" default:"5"`
 	BackfillAllOnStart                 bool `help:"Enable all backfill-on-start options" default:"false"`
 	BackfillLegacyEmbeddingsOnStart    bool `help:"Delete legacy JSON-format embeddings on startup so they are regenerated" default:"false"`
 	BackfillRecordEmbeddingsOnStart    bool `help:"Backfill missing record text embeddings on server startup" default:"false"`
