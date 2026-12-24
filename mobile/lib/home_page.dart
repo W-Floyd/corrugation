@@ -522,6 +522,10 @@ class _HomePageState extends State<HomePage> {
                         final title? when title.isNotEmpty => title,
                         _ => null,
                       },
+                      suggesting:
+                          r.blank &&
+                          r.photos.isNotEmpty &&
+                          _suggestions.pending(r.photos.first),
                       onTap: () =>
                           inside > 0 ? _openContainer(r.id) : _showDetails(r),
                       onDetails: () => _showDetails(r),

@@ -294,6 +294,45 @@ void main() {
     expect(find.text('#5'), findsNothing);
   });
 
+  testWidgets('says when the AI is still working on a name', (tester) async {
+    await open(
+      tester,
+      before: () => server.records.addAll([
+        {
+          'ID': 5,
+          'Artifacts': [
+            {'ID': 7},
+          ],
+        },
+        // Nothing to suggest from.
+        {'ID': 6},
+        // Named already.
+        {
+          'ID': 8,
+          'Title': 'Lamp',
+          'Artifacts': [
+            {'ID': 9},
+          ],
+        },
+      ]),
+    );
+    expect(find.text('Generating…'), findsOneWidget);
+    expect(find.text('#5'), findsNothing);
+    expect(find.text('#6'), findsOneWidget);
+    server
+      ..suggestion = {'status': 'ready', 'name': 'Sink'}
+      ..socket.incoming.add('suggestion_progress:3:artifact:7');
+    await tester.pumpAndSettle();
+    expect(find.text('Generating…'), findsNothing);
+    expect(find.text('Sink'), findsOneWidget);
+    // A new photo set makes it stale, but the old name still serves.
+    server
+      ..suggestion = {'status': 'stale'}
+      ..socket.incoming.add('suggestion_progress:4:artifact:7');
+    await tester.pumpAndSettle();
+    expect(find.text('Sink'), findsOneWidget);
+  });
+
   testWidgets('moves, and undoes it', (tester) async {
     await open(tester, link: {'r': '1'});
     await details(tester, 'Tool box');

@@ -175,6 +175,10 @@ Future<({Session session, AppRouter router})> openHome(
   FakeServer server, {
   Map<String, String> link = const {},
 }) async {
+  // What pulses while the AI works would never settle.
+  tester.platformDispatcher.accessibilityFeaturesTestValue =
+      const FakeAccessibilityFeatures(disableAnimations: true);
+  addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
   final session = Session(
     Uri.parse('https://box.example'),
     token: 'tok',

@@ -17,6 +17,7 @@ class Suggestions extends ChangeNotifier {
   final RecordStore store;
   late final StreamSubscription<String> _events;
   final _known = <int, Suggestion?>{};
+  final _pending = <int>{};
   bool _disposed = false;
 
   /// Null until there is one, which listeners hear about.
@@ -28,12 +29,20 @@ class Suggestions extends ChangeNotifier {
     return _known[photo];
   }
 
+  /// Whether the server is still working on the first one for [photo].
+  bool pending(int photo) => _pending.contains(photo);
+
   Future<void> _fetch(int photo) async {
     try {
       final found = await store.api.suggestion(photo);
-      // Until a newer one is ready, the old one will do.
-      if (_disposed || found == null) return;
-      _known[photo] = found;
+      if (_disposed) return;
+      if (found != null) {
+        _known[photo] = found;
+        _pending.remove(photo);
+        // Until a newer one is ready, the old one will do.
+      } else if (_known[photo] != null || !_pending.add(photo)) {
+        return;
+      }
       notifyListeners();
     } catch (_) {
       // Only a nicety; the next progress message tries again.

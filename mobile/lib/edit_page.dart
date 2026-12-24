@@ -8,6 +8,7 @@ import 'inventory.dart';
 import 'new_photo.dart';
 import 'photo.dart';
 import 'platform.dart';
+import 'pulse.dart';
 import 'record_card.dart';
 import 'record_store.dart';
 import 'suggestions.dart';
@@ -479,7 +480,9 @@ class _EditPageState extends State<EditPage> {
     if (_suggesting || _awaited != null)
       const Padding(
         padding: EdgeInsets.only(top: 8),
-        child: Text('Looking at the photo. You can review what it suggests.'),
+        child: Pulse(
+          child: Text('Looking at the photo. You can review what it suggests.'),
+        ),
       ),
     if (_suggestError != null)
       Padding(

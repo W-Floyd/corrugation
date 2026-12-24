@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'inventory.dart';
 import 'photo.dart';
+import 'pulse.dart';
 
 /// "#CZM2 · ×3", or empty.
 String recordFacts(Record r) => [
@@ -22,6 +23,7 @@ class RecordCard extends StatelessWidget {
     required this.inside,
     this.path,
     this.suggested,
+    this.suggesting = false,
     this.selected = false,
     required this.onTap,
     required this.onDetails,
@@ -42,6 +44,9 @@ class RecordCard extends StatelessWidget {
 
   /// The AI's name for it, standing in for a missing one.
   final String? suggested;
+
+  /// The AI is still working on [suggested].
+  final bool suggesting;
   final VoidCallback onTap;
   final VoidCallback onDetails;
 
@@ -53,6 +58,21 @@ class RecordCard extends StatelessWidget {
       color: colors.onSurfaceVariant,
     );
     final facts = recordFacts(record);
+    final standIn = suggesting ? 'Generating…' : suggested;
+    final name = Text(
+      standIn ?? record.name,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      semanticsLabel: suggesting
+          ? '${record.name}, AI suggestion generating'
+          : null,
+      style: standIn == null
+          ? theme.textTheme.titleSmall
+          : theme.textTheme.titleSmall?.copyWith(
+              fontStyle: FontStyle.italic,
+              color: colors.onSurfaceVariant,
+            ),
+    );
     final last = path ?? record.description?.trim() ?? '';
     return Card(
       margin: EdgeInsets.zero,
@@ -111,17 +131,7 @@ class RecordCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      suggested ?? record.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: suggested == null
-                          ? theme.textTheme.titleSmall
-                          : theme.textTheme.titleSmall?.copyWith(
-                              fontStyle: FontStyle.italic,
-                              color: colors.onSurfaceVariant,
-                            ),
-                    ),
+                    suggesting ? Pulse(child: name) : name,
                     if (facts.isNotEmpty)
                       Text(
                         facts,
