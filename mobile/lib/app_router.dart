@@ -53,6 +53,14 @@ class AppRouter extends RouterDelegate<Query> with ChangeNotifier {
 
   @override
   Future<void> setNewRoutePath(Query configuration) {
+    final navigator = navigatorKey.currentState;
+    if (navigator != null && navigator.canPop()) {
+      // The browser's Back closes what is on top, such as a form, and the URL returns to what is
+      // under it.
+      navigator.maybePop();
+      notifyListeners();
+      return SynchronousFuture(null);
+    }
     // The browser moved, and has its own history.
     _history
       ..clear()

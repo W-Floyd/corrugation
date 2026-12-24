@@ -119,4 +119,50 @@ void main() {
       expect([for (final r in inventory.search(query)) r.id], want);
     });
   }
+
+  const homeCases = <(int, String, List<int>)>[
+    // Containers first; never itself or what is inside it.
+    (2, '', [1, 6, 7, 5, 8]),
+    (4, 'iron', [5, 8]),
+    (8, '5', [5]),
+    (5, 'CZM2', [2]),
+    (5, '3', [3]),
+    (1, 'pouch', []),
+    (6, 'loop', []),
+  ];
+  for (final (id, query, want) in homeCases) {
+    test('homes for $id matching "$query"', () {
+      final homes = inventory.homesFor(inventory[id]!, query);
+      expect([for (final r in homes) r.id], want);
+    });
+  }
+
+  const refCases = <(String, int?, bool)>[
+    ('5', null, true),
+    (' 5 ', null, true),
+    ('5', 5, false),
+    ('5', 4, true),
+    ('6', null, false),
+    ('', null, false),
+  ];
+  for (final (ref, except, want) in refCases) {
+    test('ref "$ref" taken, except by $except', () {
+      expect(inventory.refTaken(ref, except: except), want);
+    });
+  }
+
+  test('saving keeps what changed elsewhere, unless changed here too', () {
+    const before = RecordFields(title: 'a', ref: 'r', quantity: 1, parentId: 1);
+    const elsewhere = RecordFields(
+      title: 'b',
+      description: 'd',
+      quantity: 2,
+      parentId: 3,
+    );
+    const form = RecordFields(title: 'c', ref: 'r', parentId: 1);
+    expect(
+      form.onto(elsewhere, since: before),
+      const RecordFields(title: 'c', description: 'd', parentId: 3),
+    );
+  });
 }

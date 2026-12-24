@@ -1,8 +1,8 @@
 # Corrugation Flutter client
 
-The new UI, for Android and the web so far; iOS, macOS, and Windows are planned. It browses and
-searches natively. Editing, photo capture, and settings still open the existing site: in a webview
-on phones, as a page on the web.
+The new UI, for Android and the web so far; iOS, macOS, and Windows are planned. It browses,
+searches, edits, and takes photos natively. Settings still open the existing site: in a webview on
+phones, as a page on the web.
 
 On Android it also has **Find**, a camera view that names labelled boxes and rings the ones holding
 the item you search for, however deeply nested.
@@ -50,7 +50,10 @@ existing site's own.
 
 ## Notes
 
-- Links work as on the site: `?r=`, `?l=`, `?i=`, plus `?q=` for a search. `place.dart` reads them.
+- Links work as on the site: `?r=`, `?l=`, `?i=`, plus `?q=` for a search and `?like=<ID>` for
+  similar items. `place.dart` reads the first three. `?photo=` only works until the page reloads.
+- Saving uploads photos first and deletes removed ones last, so a failure part-way loses nothing and
+  can be retried.
 - `platform_io.dart` and `platform_web.dart` hold everything that differs in a browser.
 - `permission_handler` stays on 12.x: 13 needs Android SDK 37.
 - On plain-http servers the site's own camera and OIDC login don't work (browser secure-context

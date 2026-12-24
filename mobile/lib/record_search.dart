@@ -30,7 +30,15 @@ class RecordSearch extends ChangeNotifier {
 
   String _query = '';
   int _container = 0;
-  bool get active => _query.isNotEmpty;
+
+  /// The record to find others like, instead of a query.
+  int? _like;
+
+  /// The photo to find records like, instead of a query.
+  Uint8List? _photo;
+
+  bool get byPhoto => _like != null || _photo != null;
+  bool get active => byPhoto || _query.isNotEmpty;
 
   bool running = false;
   String? error;
@@ -49,10 +57,17 @@ class RecordSearch extends ChangeNotifier {
 
   int? get _within => _everywhere || _container == 0 ? null : _container;
 
-  void show(String query, int container) {
-    query = query.trim();
-    if (query == _query && (query.isEmpty || container == _container)) return;
+  void show(String query, int container, {int? like, Uint8List? photo}) {
+    query = like != null || photo != null ? '' : query.trim();
+    if (query == _query &&
+        like == _like &&
+        identical(photo, _photo) &&
+        (query.isEmpty || container == _container)) {
+      return;
+    }
     _query = query;
+    _like = like;
+    _photo = photo;
     _container = container;
     _run();
   }
@@ -67,6 +82,10 @@ class RecordSearch extends ChangeNotifier {
     _run();
   }
 
+  /// The query without its filters.
+  String get _words =>
+      _query.replaceAll(missingPhoto, '').replaceAll(onlyPhoto, '').trim();
+
   Future<void> _run({bool repeat = false}) async {
     final run = ++_runs;
     _check?.cancel();
@@ -78,11 +97,8 @@ class RecordSearch extends ChangeNotifier {
     error = null;
     if (!repeat) results = const [];
 
-    final words = _query
-        .replaceAll(missingPhoto, '')
-        .replaceAll(onlyPhoto, '')
-        .trim();
-    if (words.isEmpty) {
+    final words = _words;
+    if (words.isEmpty && !byPhoto) {
       running = false;
       // Only a filter, which needs no server.
       if (active) {
@@ -110,6 +126,8 @@ class RecordSearch extends ChangeNotifier {
 
   /// The server fails the whole search when its indexer is down, though text needs no indexer.
   Future<SearchResult> _find(String words) async {
+    if (_photo case final photo?) return store.api.searchByPhoto(photo);
+    if (_like case final id?) return store.api.similarTo(id);
     final run = _runs;
     final within = _within;
     try {
@@ -143,7 +161,9 @@ class RecordSearch extends ChangeNotifier {
   void _checkSoon() => _check ??= Timer(const Duration(seconds: 1), () async {
     final run = _runs;
     try {
-      final now = await store.api.indexing(within: _within, kinds: _kinds);
+      final now = await (byPhoto
+          ? store.api.indexing(kinds: const SearchKinds(meaning: false))
+          : store.api.indexing(within: _within, kinds: _kinds));
       if (run != _runs) return;
       indexing = now;
       _check = null;
@@ -158,17 +178,15 @@ class RecordSearch extends ChangeNotifier {
     }
   });
 
-  /// Drops results deleted since. Scores live on the results, so they aren't swapped for fresh
-  /// records.
+  /// Shows changes to the results, dropping those deleted or no longer matching a filter.
   void _refresh() {
     final inventory = store.inventory;
-    if (inventory == null || results.isEmpty) return;
-    final kept = [
-      for (final r in results)
-        if (inventory[r.id] != null) r,
-    ];
-    if (kept.length == results.length) return;
-    results = kept;
+    if (inventory == null || !active) return;
+    results = _filter(
+      _words.isEmpty && !byPhoto
+          ? inventory.insideOf(_within ?? 0)
+          : [for (final r in results) ?inventory[r.id]?.scoredAs(r)],
+    );
     notifyListeners();
   }
 

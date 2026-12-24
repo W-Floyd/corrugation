@@ -9,6 +9,8 @@ import 'finder_page.dart';
 import 'inventory.dart';
 import 'place.dart';
 import 'platform.dart';
+import 'new_photo.dart';
+import 'record_actions.dart';
 import 'record_card.dart';
 import 'record_details.dart';
 import 'record_search.dart';
@@ -16,6 +18,7 @@ import 'record_store.dart';
 import 'session.dart';
 import 'settings.dart';
 import 'settings_page.dart';
+import 'suggestions.dart';
 
 /// Browses and searches the records.
 class HomePage extends StatefulWidget {
@@ -43,9 +46,12 @@ class _HomePageState extends State<HomePage> {
 
   late final _store = widget.store ?? RecordStore(widget.session.api);
   late final _search = RecordSearch(_store);
+  late final _suggestions = Suggestions(_store);
+  late final _actions = RecordActions(context, store: _store, router: _router);
   late final _changes = Listenable.merge([
     _store,
     _search,
+    _suggestions,
     widget.router,
     widget.session,
   ]);
@@ -76,7 +82,11 @@ class _HomePageState extends State<HomePage> {
       ..addListener(_follow)
       ..start();
     _lifecycle = AppLifecycleListener(onResume: _store.resume);
+    _actions.recoverPhotos();
   }
+
+  /// The record a search for similar ones began from.
+  int? get _like => int.tryParse(_router.query['like'] ?? '');
 
   @override
   void dispose() {
@@ -84,6 +94,7 @@ class _HomePageState extends State<HomePage> {
     _router.removeListener(_follow);
     _lifecycle.dispose();
     _search.dispose();
+    _suggestions.dispose();
     _store.dispose();
     _text.dispose();
     _textFocus.dispose();
@@ -98,7 +109,12 @@ class _HomePageState extends State<HomePage> {
       // Not while typing: what is typed reaches the link a moment later.
       if (!(_debounce?.isActive ?? false)) _text.text = _query;
     }
-    _search.show(_query, _place.id);
+    _search.show(
+      _query,
+      _place.id,
+      like: _like,
+      photo: _actions.searchPhotos[_router.query['photo']],
+    );
   }
 
   void _onText(String text) {
@@ -111,6 +127,8 @@ class _HomePageState extends State<HomePage> {
     _debounce?.cancel();
     final query = {..._router.query}
       ..remove('q')
+      ..remove('like')
+      ..remove('photo')
       // A search replaces whatever was picked out.
       ..remove('i');
     if (_place.id != 0) query['r'] = '${_place.id}';
@@ -147,10 +165,14 @@ class _HomePageState extends State<HomePage> {
       record: record,
       inventory: _store.inventory!,
       api: _store.api,
-      onEdit: () => _openSite(_store.inventory!.linkTo(record)),
+      suggestion: _suggestionFor(record),
+      onAction: (action) => _actions.run(action, record),
     );
     if (link != null && mounted) _open(link);
   }
+
+  Suggestion? _suggestionFor(Record r) =>
+      r.blank && r.photos.isNotEmpty ? _suggestions[r.photos.first] : null;
 
   Future<void> _openSite(Query query, {String path = '/'}) =>
       openSite(context, widget.session, query: query, path: path);
@@ -185,7 +207,7 @@ class _HomePageState extends State<HomePage> {
                   padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                   child: _searchBar(place),
                 ),
-                if (_search.active) _filters(place),
+                if (_search.active && !_search.byPhoto) _filters(place),
                 _Breadcrumbs(
                   path: [
                     if (place.container case final container?) ...[
@@ -208,6 +230,32 @@ class _HomePageState extends State<HomePage> {
                   label: const Text('Find'),
                 )
               : null,
+          floatingActionButtonLocation:
+              FloatingActionButtonLocation.endContained,
+          bottomNavigationBar: _store.inventory == null
+              ? null
+              : BottomAppBar(
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: 'New item',
+                        icon: const Icon(Icons.add),
+                        onPressed: () => _actions.add(place.id),
+                      ),
+                      if (canTakePhoto)
+                        IconButton(
+                          tooltip: 'New item from a photo',
+                          icon: const Icon(Icons.add_a_photo_outlined),
+                          onPressed: () => _actions.addFromPhoto(place.id),
+                        ),
+                      IconButton(
+                        tooltip: 'Search by photo',
+                        icon: const Icon(Icons.image_search),
+                        onPressed: _actions.searchByPhoto,
+                      ),
+                    ],
+                  ),
+                ),
         ),
       );
     },
@@ -247,7 +295,7 @@ class _HomePageState extends State<HomePage> {
         leadingIcon: const Icon(Icons.open_in_browser),
         onPressed: () =>
             _openSite(place.id == 0 ? const {} : {'r': '${place.id}'}),
-        child: const Text('Edit here on the site'),
+        child: const Text('Open on the site'),
       ),
       MenuItemButton(
         leadingIcon: const Icon(Icons.tune),
@@ -329,6 +377,14 @@ class _HomePageState extends State<HomePage> {
       ),
     if (place.missing != null)
       _Notice(Icons.search_off, 'There is no record ${place.missing}'),
+    if (_search.active && _search.byPhoto)
+      _Notice(
+        Icons.image_search,
+        _like == null
+            ? 'Items that look like your photo'
+            : 'Items that look like ${_store.inventory![_like!]?.name ?? '#$_like'}',
+        action: ('Clear', _clearSearch),
+      ),
     if (_search.active && _search.textOnly)
       const _Notice(
         Icons.cloud_off,
@@ -392,8 +448,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
               SliverPadding(
-                // Clear of the button at the bottom.
-                padding: const EdgeInsets.fromLTRB(_gap, _gap, _gap, 96),
+                padding: const EdgeInsets.all(_gap),
                 sliver: SliverGrid.builder(
                   itemCount: records.length,
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -414,6 +469,10 @@ class _HomePageState extends State<HomePage> {
                           ? pathOf(inventory.containersOf(r.id))
                           : null,
                       selected: r.id == place.selected?.id,
+                      suggested: switch (_suggestionFor(r)?.title) {
+                        final title? when title.isNotEmpty => title,
+                        _ => null,
+                      },
                       onTap: () =>
                           inside > 0 ? _openContainer(r.id) : _showDetails(r),
                       onDetails: () => _showDetails(r),

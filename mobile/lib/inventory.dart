@@ -9,6 +9,7 @@ class Record {
     this.description,
     this.quantity,
     this.photos = const [],
+    this.unsuggested = false,
     this.photoScore,
     this.textScore,
     this.suggestionScore,
@@ -25,6 +26,7 @@ class Record {
       for (final a in json['Artifacts'] as List? ?? const [])
         (a as Map<String, dynamic>)['ID'] as int,
     ],
+    unsuggested: json['ExcludeFromSuggestionSearch'] == true,
     photoScore: (json['SearchConfidenceImage'] as num?)?.toDouble(),
     textScore: (json['SearchConfidenceText'] as num?)?.toDouble(),
     suggestionScore: (json['SearchConfidenceSuggestion'] as num?)?.toDouble(),
@@ -40,10 +42,33 @@ class Record {
   /// Artifact IDs.
   final List<int> photos;
 
+  /// Kept out of the search of AI suggestions.
+  final bool unsuggested;
+
   /// How well it matched, from 0 to 1; only on search results.
   final double? photoScore;
   final double? textScore;
   final double? suggestionScore;
+
+  /// This, with the scores of [match], an older copy from a search.
+  Record scoredAs(Record match) => Record(
+    id: id,
+    parentId: parentId,
+    ref: ref,
+    title: title,
+    description: description,
+    quantity: quantity,
+    photos: photos,
+    unsuggested: unsuggested,
+    photoScore: match.photoScore,
+    textScore: match.textScore,
+    suggestionScore: match.suggestionScore,
+  );
+
+  /// Nothing written about it, so the AI's suggestion may stand in.
+  bool get blank =>
+      !unsuggested &&
+      [title, description, ref].every((s) => (s ?? '').trim().isEmpty);
 
   String get name {
     for (final s in [title, ref]) {
@@ -51,6 +76,76 @@ class Record {
     }
     return '#$id';
   }
+}
+
+/// What can be written about a record.
+class RecordFields {
+  const RecordFields({
+    this.title = '',
+    this.ref = '',
+    this.description = '',
+    this.quantity,
+    this.parentId,
+    this.unsuggested = false,
+  });
+
+  RecordFields.of(Record r)
+    : title = r.title ?? '',
+      ref = r.ref ?? '',
+      description = r.description ?? '',
+      quantity = r.quantity,
+      parentId = r.parentId,
+      unsuggested = r.unsuggested;
+
+  final String title;
+  final String ref;
+  final String description;
+  final int? quantity;
+  final int? parentId;
+  final bool unsuggested;
+
+  /// These, with anything unchanged [since] taken from [current], so that saving a form doesn't
+  /// undo what happened elsewhere while it was open.
+  RecordFields onto(RecordFields current, {required RecordFields since}) =>
+      RecordFields(
+        title: title == since.title ? current.title : title,
+        ref: ref == since.ref ? current.ref : ref,
+        description: description == since.description
+            ? current.description
+            : description,
+        quantity: quantity == since.quantity ? current.quantity : quantity,
+        parentId: parentId == since.parentId ? current.parentId : parentId,
+        unsuggested: unsuggested == since.unsuggested
+            ? current.unsuggested
+            : unsuggested,
+      );
+
+  /// Blanks as null, which clears them.
+  Map<String, Object?> toJson() => {
+    'Title': _text(title),
+    'ReferenceNumber': _text(ref),
+    'Description': _text(description),
+    'Quantity': quantity,
+    // Left out means the top level.
+    if (parentId != null && parentId != 0) 'ParentID': parentId,
+    'ExcludeFromSuggestionSearch': unsuggested,
+  };
+
+  static String? _text(String s) => s.trim().isEmpty ? null : s.trim();
+
+  @override
+  bool operator ==(Object other) =>
+      other is RecordFields &&
+      other.title == title &&
+      other.ref == ref &&
+      other.description == description &&
+      other.quantity == quantity &&
+      other.parentId == parentId &&
+      other.unsuggested == unsuggested;
+
+  @override
+  int get hashCode =>
+      Object.hash(title, ref, description, quantity, parentId, unsuggested);
 }
 
 /// By title, then reference number, then ID; records missing one sort after those that have it.
@@ -104,6 +199,31 @@ class Inventory {
 
   Record? resolve(LabelLink link) =>
       link.id != null ? _byId[link.id] : _byRef[link.ref];
+
+  /// Whether a record other than [except] has [ref], compared as the server does.
+  bool refTaken(String ref, {int? except}) =>
+      ref.trim().isNotEmpty &&
+      _byId.values.any((r) => r.id != except && r.ref == ref.trim());
+
+  /// Where [r] could be moved: anywhere but into itself. Containers come first, or, when
+  /// searching, an exact reference number or ID, then title matches.
+  List<Record> homesFor(Record r, [String query = '']) {
+    final not = {r.id, for (final inside in insideOf(r.id)) inside.id};
+    final wanted = normalizeRef(query);
+    if (wanted.isEmpty) {
+      final all = _byId.values.where((h) => !not.contains(h.id)).toList()
+        ..sort(compareRecords);
+      return [
+        ...all.where((h) => childrenOf(h.id).isNotEmpty),
+        ...all.where((h) => childrenOf(h.id).isEmpty),
+      ];
+    }
+    return {
+      ?_byRef[wanted],
+      ?_byId[int.tryParse(wanted)],
+      ...search(query),
+    }.where((h) => !not.contains(h.id)).toList();
+  }
 
   /// What is directly inside [id]; 0 is the top level.
   List<Record> childrenOf(int id) => _children[id] ?? const [];

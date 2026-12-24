@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
 
 import 'inventory.dart';
 
@@ -10,8 +12,9 @@ class UnauthorizedException implements Exception {
 }
 
 class ApiException implements Exception {
-  ApiException(this.message);
+  ApiException(this.message, {this.status});
   final String message;
+  final int? status;
   @override
   String toString() => message;
 }
@@ -71,6 +74,21 @@ class SearchKinds {
 
 /// [partial] while the server is still indexing some of what was searched.
 typedef SearchResult = ({List<Record> records, bool partial});
+
+/// What the server's AI makes of a photo.
+class Suggestion {
+  const Suggestion({this.title = '', this.description = '', this.quantity});
+
+  factory Suggestion.fromJson(Map<String, dynamic> json) => Suggestion(
+    title: (json['name'] as String? ?? '').trim(),
+    description: (json['description'] as String? ?? '').trim(),
+    quantity: json['quantity'] as int?,
+  );
+
+  final String title;
+  final String description;
+  final int? quantity;
+}
 
 class Api {
   Api(
@@ -144,6 +162,79 @@ class Api {
     return (done: done, total: done + count('pending'));
   }
 
+  /// Records with photos like [photo].
+  Future<SearchResult> searchByPhoto(Uint8List photo) async {
+    final response = await _upload('/api/search/image', photo, 'photo.png');
+    return (records: _records(response), partial: response.statusCode == 207);
+  }
+
+  /// Records with photos like those of record [id].
+  Future<SearchResult> similarTo(int id) async {
+    final response = await _get('/api/record/$id/similar');
+    return (records: _records(response), partial: response.statusCode == 207);
+  }
+
+  /// Returns the new record's ID.
+  Future<int> create(RecordFields fields, {List<int> photos = const []}) async {
+    final response = await _send('POST', '/api/record', {
+      ...fields.toJson(),
+      if (photos.isNotEmpty) 'Artifacts': photos,
+    });
+    return _object(response)['ID'] as int;
+  }
+
+  /// Replaces all of [fields], blanks included.
+  Future<void> update(int id, RecordFields fields) =>
+      _send('PUT', '/api/record/$id', fields.toJson());
+
+  /// Moves a record into [parent]; 0 is the top level.
+  Future<void> move(int id, int parent) => _patch(id, {'ParentID': parent});
+
+  /// Sets which photos a record has. The server ignores an empty list.
+  Future<void> setPhotos(int id, List<int> photos) =>
+      _patch(id, {'Artifacts': photos});
+
+  /// Its photos go too; what is inside moves up to its container.
+  Future<void> delete(int id) => _send('DELETE', '/api/record/$id');
+
+  Future<void> deletePhoto(int id) async {
+    try {
+      await _send('DELETE', '/api/artifact/$id');
+    } on ApiException catch (e) {
+      // Already gone, as when a half-finished save is retried.
+      if (e.status != 404) rethrow;
+    }
+  }
+
+  /// Returns its artifact ID. It belongs to no record yet.
+  Future<int> uploadPhoto(Uint8List photo, String name, {String? type}) async =>
+      jsonDecode((await _upload('/api/artifact', photo, name, type: type)).body)
+          as int;
+
+  /// The lowest number not in use as a reference number, except by [excluding].
+  Future<int> nextRef({int? excluding}) async =>
+      jsonDecode(
+            (await _get('/api/records/nextref', {
+              if (excluding != null) 'excludeIDs': '$excluding',
+            })).body,
+          )
+          as int;
+
+  /// Null while the server is still working on it, which `suggestion_progress` follows.
+  Future<Suggestion?> suggestion(int photo) async {
+    final body = _object(await _get('/api/artifact/$photo/suggestion'));
+    return body['status'] == 'ready' ? Suggestion.fromJson(body) : null;
+  }
+
+  /// For a photo not uploaded yet.
+  Future<Suggestion> suggest(
+    Uint8List photo,
+    String name, {
+    String? type,
+  }) async => Suggestion.fromJson(
+    _object(await _upload('/api/suggest', photo, name, type: type)),
+  );
+
   Future<AuthConfig> authConfig() async =>
       AuthConfig.fromJson(_object(await _get('/api/auth/config')));
 
@@ -166,6 +257,9 @@ class Api {
 
   static const _timeout = Duration(seconds: 30);
 
+  /// Photos are large, and AI is slow.
+  static const _uploadTimeout = Duration(minutes: 3);
+
   static Map<String, String> _scope(int? within) => within == null
       ? const {'global': 'true'}
       : {'id': '$within', 'childrenDepth': '-1'};
@@ -177,13 +271,70 @@ class Api {
             .timeout(_timeout),
       );
 
+  Future<http.Response> _patch(int id, Map<String, Object?> changes) => _send(
+    'PATCH',
+    '/api/record/$id',
+    changes,
+    'application/merge-patch+json',
+  );
+
+  Future<http.Response> _send(
+    String method,
+    String path, [
+    Map<String, Object?>? body,
+    String type = 'application/json',
+  ]) async {
+    final request = http.Request(method, _uri(path))..headers.addAll(headers);
+    if (body != null) {
+      request
+        ..headers['Content-Type'] = type
+        ..body = jsonEncode(body);
+    }
+    return _check(
+      await _client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(_timeout),
+    );
+  }
+
+  Future<http.Response> _upload(
+    String path,
+    Uint8List photo,
+    String name, {
+    String? type,
+  }) async {
+    final request = http.MultipartRequest('POST', _uri(path))
+      ..headers.addAll(headers)
+      ..files.add(
+        http.MultipartFile.fromBytes(
+          'file',
+          photo,
+          filename: name,
+          contentType: MediaType.parse(type ?? _typeOf(name)),
+        ),
+      );
+    return _check(
+      await _client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(_uploadTimeout),
+    );
+  }
+
+  static String _typeOf(String name) =>
+      switch (name.split('.').last.toLowerCase()) {
+        final e && ('png' || 'webp' || 'heic' || 'gif') => 'image/$e',
+        _ => 'image/jpeg',
+      };
+
   http.Response _check(http.Response response) {
     if (response.statusCode == 401) {
       onUnauthorized?.call();
       throw UnauthorizedException();
     }
     if (response.statusCode < 200 || response.statusCode > 299) {
-      throw ApiException(_problem(response));
+      throw ApiException(_problem(response), status: response.statusCode);
     }
     return response;
   }

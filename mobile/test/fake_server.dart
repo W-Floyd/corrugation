@@ -1,0 +1,187 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:corrugation/app_router.dart';
+import 'package:corrugation/home_page.dart';
+import 'package:corrugation/record_store.dart';
+import 'package:corrugation/session.dart';
+import 'package:corrugation/settings.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:stream_channel/stream_channel.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+class FakeSocket extends StreamChannelMixin<dynamic>
+    implements WebSocketChannel {
+  final incoming = StreamController<dynamic>();
+
+  @override
+  Future<void> get ready => Future.value();
+  @override
+  Stream<dynamic> get stream => incoming.stream;
+  @override
+  WebSocketSink get sink => _Sink();
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Sink implements WebSocketSink {
+  @override
+  Future<void> close([int? closeCode, String? closeReason]) async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// A server whose records and answers tests can change.
+class FakeServer {
+  List<Map<String, Object?>> records = [
+    {'ID': 1, 'Title': 'Garage', 'ReferenceNumber': 'CZM1'},
+    {'ID': 2, 'ParentID': 1, 'Title': 'Tool box'},
+    {'ID': 3, 'ParentID': 2, 'Title': 'Iron', 'Description': 'Red one'},
+    {'ID': 4, 'Title': 'Kitchen'},
+  ];
+  int searchStatus = 200;
+  bool indexer = true;
+  List<int> hits = [3];
+  Map<String, Object?> progress = {};
+  int recordsStatus = 200;
+  final searches = <Map<String, String>>[];
+
+  /// Requests that change something, as "METHOD path body".
+  final writes = <String>[];
+
+  /// Paths that fail, as "METHOD path".
+  final failing = <String>{};
+  int nextPhoto = 100;
+  Map<String, Object?> suggestion = {'status': 'pending'};
+  final socket = FakeSocket();
+  String? saved = 'tok';
+
+  Future<http.Response> answer(http.Request request) async {
+    final query = request.url.queryParameters;
+    http.Response json(Object? body, [int status = 200]) =>
+        http.Response(jsonEncode(body), status);
+    final path = request.url.path;
+    if (request.method != 'GET') {
+      final upload = request.headers['content-type']?.startsWith('multipart');
+      writes.add(
+        '${request.method} $path ${upload ?? false ? '<photo>' : request.body}'
+            .trim(),
+      );
+    }
+    if (failing.contains('${request.method} $path')) {
+      return json({'title': 'Broken'}, 500);
+    }
+    final id = int.tryParse(path.split('/').last);
+    if (path.startsWith('/api/record/') && id != null) {
+      return json(_change(request, id));
+    }
+    if (path.startsWith('/api/artifact/') && request.method == 'DELETE') {
+      for (final r in records) {
+        r['Artifacts'] = [
+          for (final a in r['Artifacts'] as List? ?? [])
+            if (a['ID'] != id) a,
+        ];
+      }
+      return http.Response('', 204);
+    }
+    if (path.endsWith('/suggestion')) return json(suggestion);
+    if (path.endsWith('/similar')) {
+      searches.add({'similar': path.split('/')[3]});
+      return json(_hits, searchStatus);
+    }
+    switch (path) {
+      case '/api/record':
+        final added = {'ID': 50, ..._fields(request)};
+        records.add(added);
+        return json(added);
+      case '/api/artifact':
+        return json(nextPhoto++);
+      case '/api/suggest':
+        return json(suggestion);
+      case '/api/search/image':
+        return json(_hits, searchStatus);
+      case '/api/records/nextref':
+        return json(12);
+      case '/api/records' when query.containsKey('search'):
+        searches.add(query);
+        if (!indexer && query.containsKey('searchTextEmbedded')) {
+          return json({'title': 'Internal Server Error'}, 500);
+        }
+        return json(_hits, searchStatus);
+      case '/api/records':
+        return json(records, recordsStatus);
+      case '/api/embeddings/search-progress':
+        return json(progress);
+      case '/api/me':
+        return json({'username': 'me'});
+      case '/api/auth/config':
+        return json({'enabled': true});
+    }
+    return http.Response('', 404);
+  }
+
+  List<Object?> get _hits => [
+    for (final r in records)
+      if (hits.contains(r['ID'])) r,
+  ];
+
+  static Map<String, Object?> _fields(http.Request request) {
+    final body = jsonDecode(request.body) as Map<String, dynamic>;
+    return {
+      ...body,
+      if (body['Artifacts'] case final List<dynamic> ids)
+        'Artifacts': [
+          for (final id in ids) {'ID': id},
+        ],
+      if (body['ParentID'] == 0) 'ParentID': null,
+    };
+  }
+
+  Object? _change(http.Request request, int id) {
+    if (request.method == 'DELETE') {
+      records.removeWhere((r) => r['ID'] == id);
+      return null;
+    }
+    final i = records.indexWhere((r) => r['ID'] == id);
+    return records[i] = {...records[i], ..._fields(request)};
+  }
+}
+
+Future<({Session session, AppRouter router})> openHome(
+  WidgetTester tester,
+  FakeServer server, {
+  Map<String, String> link = const {},
+}) async {
+  final session = Session(
+    Uri.parse('https://box.example'),
+    token: 'tok',
+    saveToken: (t) async => server.saved = t,
+    client: MockClient((r) => server.answer(r)),
+  );
+  await session.start();
+  late final AppRouter router;
+  router = AppRouter(
+    pageBuilder: () => MaterialPage(
+      child: HomePage(
+        settings: Settings(server: session.server),
+        onSettings: (_) async {},
+        session: session,
+        router: router,
+        store: RecordStore(session.api, connect: (_) => server.socket),
+      ),
+    ),
+  );
+  if (link.isNotEmpty) router.replace(link);
+  await tester.pumpWidget(
+    MaterialApp.router(
+      routerDelegate: router,
+      backButtonDispatcher: RootBackButtonDispatcher(),
+    ),
+  );
+  await tester.pumpAndSettle();
+  addTearDown(() => tester.pumpWidget(const SizedBox()));
+  return (session: session, router: router);
+}

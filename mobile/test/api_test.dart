@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:corrugation/api.dart';
+import 'package:corrugation/inventory.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -103,6 +105,114 @@ void main() {
         api(status, body).allRecords(),
         throwsA(isA<ApiException>().having((e) => '$e', 'message', want)),
       );
+    });
+  }
+
+  final writes =
+      <(String, Future<void> Function(Api), String, String, Object?)>[
+        (
+          'creates, with blanks as null',
+          (api) => api.create(
+            const RecordFields(title: ' Café ', quantity: 0, parentId: 4),
+            photos: [7],
+          ),
+          'POST /api/record',
+          'application/json',
+          {
+            'Title': 'Café',
+            'ReferenceNumber': null,
+            'Description': null,
+            'Quantity': 0,
+            'ParentID': 4,
+            'ExcludeFromSuggestionSearch': false,
+            'Artifacts': [7],
+          },
+        ),
+        (
+          'updates at the top level',
+          (api) => api.update(3, const RecordFields(ref: 'A1', parentId: 0)),
+          'PUT /api/record/3',
+          'application/json',
+          {
+            'Title': null,
+            'ReferenceNumber': 'A1',
+            'Description': null,
+            'Quantity': null,
+            'ExcludeFromSuggestionSearch': false,
+          },
+        ),
+        (
+          'moves to the top level',
+          (api) => api.move(3, 0),
+          'PATCH /api/record/3',
+          'application/merge-patch+json',
+          {'ParentID': 0},
+        ),
+        (
+          'sets photos',
+          (api) => api.setPhotos(3, [1, 2]),
+          'PATCH /api/record/3',
+          'application/merge-patch+json',
+          {
+            'Artifacts': [1, 2],
+          },
+        ),
+        ('deletes', (api) => api.delete(3), 'DELETE /api/record/3', '', null),
+      ];
+  for (final (name, write, target, type, body) in writes) {
+    test(name, () async {
+      late http.Request sent;
+      await write(
+        api(200, '{"ID":9}', token: 'tok', onRequest: (r) => sent = r),
+      );
+      expect('${sent.method} ${sent.url.path}', target);
+      expect(sent.headers['Authorization'], 'Bearer tok');
+      expect((sent.headers['Content-Type'] ?? '').split(';').first, type);
+      expect(sent.body.isEmpty ? null : jsonDecode(sent.body), body);
+    });
+  }
+
+  const uploads = <(String, String?, String)>[
+    ('a.JPG', null, 'image/jpeg'),
+    ('a.png', null, 'image/png'),
+    ('a', null, 'image/jpeg'),
+    ('a.bin', 'image/heic', 'image/heic'),
+  ];
+  for (final (name, type, want) in uploads) {
+    test('uploads $name ($type) as $want', () async {
+      late http.Request sent;
+      final id = await api(
+        200,
+        '12',
+        token: 'tok',
+        onRequest: (r) => sent = r,
+      ).uploadPhoto(Uint8List.fromList([65, 66]), name, type: type);
+      expect(id, 12);
+      expect('${sent.method} ${sent.url.path}', 'POST /api/artifact');
+      expect(sent.headers['Authorization'], 'Bearer tok');
+      expect(sent.body, contains('name="file"; filename="$name"'));
+      expect(sent.body.toLowerCase(), contains('content-type: $want\r\n'));
+      expect(sent.body, contains('\r\n\r\nAB\r\n'));
+    });
+  }
+
+  for (final (status, fails) in [(200, false), (404, false), (500, true)]) {
+    test('deleting a photo, $status', () {
+      expect(
+        api(status, '').deletePhoto(1),
+        fails ? throwsA(isA<ApiException>()) : completes,
+      );
+    });
+  }
+
+  const suggestions = <(String, String?)>[
+    ('{"status":"ready","name":" Drill ","quantity":2}', 'Drill'),
+    ('{"status":"pending"}', null),
+    ('{"status":"stale","name":"Old"}', null),
+  ];
+  for (final (body, want) in suggestions) {
+    test('suggestion $body', () async {
+      expect((await api(200, body).suggestion(1))?.title, want);
     });
   }
 

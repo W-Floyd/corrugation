@@ -2,9 +2,21 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'inventory.dart';
+import 'new_photo.dart';
 import 'photo.dart';
 import 'place.dart';
 import 'record_card.dart';
+
+/// What can be done to a record.
+enum RecordAction {
+  edit,
+  move,
+  addPhoto,
+  addInside,
+  photoInside,
+  similar,
+  delete,
+}
 
 /// Shows everything about [record]; completes with the link to follow, if one was chosen.
 Future<Query?> showRecordDetails(
@@ -12,7 +24,8 @@ Future<Query?> showRecordDetails(
   required Record record,
   required Inventory inventory,
   required Api api,
-  required VoidCallback onEdit,
+  Suggestion? suggestion,
+  required void Function(RecordAction) onAction,
 }) => showModalBottomSheet<Query>(
   context: context,
   showDragHandle: true,
@@ -28,6 +41,19 @@ Future<Query?> showRecordDetails(
       if (record.suggestionScore case final s?)
         'suggestion ${(s * 100).round()}%',
     ];
+    final suggested = theme.textTheme.bodyMedium?.copyWith(
+      fontStyle: FontStyle.italic,
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    Widget action(RecordAction action, IconData icon, String label) =>
+        ActionChip(
+          avatar: Icon(icon),
+          label: Text(label),
+          onPressed: () {
+            Navigator.pop(context);
+            onAction(action);
+          },
+        );
     return ConstrainedBox(
       constraints: BoxConstraints(
         maxHeight: MediaQuery.sizeOf(context).height * 0.85,
@@ -46,6 +72,14 @@ Future<Query?> showRecordDetails(
             Text(
               'Match: ${scores.join(', ')}',
               style: theme.textTheme.bodySmall,
+            ),
+          if (suggestion != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                'AI suggests: ${[suggestion.title, suggestion.description].where((s) => s.isNotEmpty).join('. ')}',
+                style: suggested,
+              ),
             ),
           if ((record.description ?? '').trim().isNotEmpty)
             Padding(
@@ -88,6 +122,7 @@ Future<Query?> showRecordDetails(
             child: Wrap(
               spacing: 8,
               runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 FilledButton.icon(
                   onPressed: () =>
@@ -97,14 +132,32 @@ Future<Query?> showRecordDetails(
                   ),
                   label: Text(children.isEmpty ? 'Show in place' : 'Open'),
                 ),
-                OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    onEdit();
-                  },
-                  icon: const Icon(Icons.edit_outlined),
-                  label: const Text('Edit on site'),
+                action(RecordAction.edit, Icons.edit_outlined, 'Edit'),
+                action(
+                  RecordAction.move,
+                  Icons.drive_file_move_outline,
+                  'Move',
                 ),
+                if (canTakePhoto) ...[
+                  action(
+                    RecordAction.addPhoto,
+                    Icons.add_a_photo_outlined,
+                    'Add photo',
+                  ),
+                  action(
+                    RecordAction.photoInside,
+                    Icons.photo_camera_outlined,
+                    'Photo of new item inside',
+                  ),
+                ],
+                action(RecordAction.addInside, Icons.add, 'New item inside'),
+                if (record.photos.isNotEmpty)
+                  action(
+                    RecordAction.similar,
+                    Icons.image_search,
+                    'Find similar',
+                  ),
+                action(RecordAction.delete, Icons.delete_outline, 'Delete'),
               ],
             ),
           ),

@@ -1,0 +1,398 @@
+import 'dart:convert';
+
+import 'package:corrugation/app_router.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
+
+import 'fake_server.dart';
+
+final _png = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+);
+
+class _Picker extends ImagePickerPlatform {
+  List<XFile> lost = [];
+  final sources = <ImageSource>[];
+
+  XFile get photo => XFile.fromData(_png, name: 'a.png', mimeType: 'image/png');
+
+  @override
+  Future<XFile?> getImageFromSource({
+    required ImageSource source,
+    ImagePickerOptions options = const ImagePickerOptions(),
+  }) async {
+    sources.add(source);
+    return photo;
+  }
+
+  @override
+  Future<List<XFile>> getMultiImageWithOptions({
+    MultiImagePickerOptions options = const MultiImagePickerOptions(),
+  }) async => [photo];
+
+  @override
+  Future<LostDataResponse> getLostData() async =>
+      LostDataResponse(files: lost, type: RetrieveType.image);
+}
+
+void main() {
+  late FakeServer server;
+  late AppRouter router;
+  late _Picker picker;
+
+  Future<void> open(
+    WidgetTester tester, {
+    Map<String, String> link = const {},
+    void Function()? before,
+  }) async {
+    ImagePickerPlatform.instance = picker = _Picker();
+    server = FakeServer();
+    before?.call();
+    router = (await openHome(tester, server, link: link)).router;
+  }
+
+  Future<void> tap(WidgetTester tester, Finder what) async {
+    await tester.ensureVisible(what);
+    // File reads and image decoding need real time.
+    await tester.runAsync(() async {
+      await tester.tap(what);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> settle(WidgetTester tester) async {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> details(WidgetTester tester, String name) async {
+    await tester.longPress(find.text(name));
+    await tester.pumpAndSettle();
+  }
+
+  Finder field(String label) => find.widgetWithText(TextField, label);
+
+  Map<String, Object?> body(String write) =>
+      jsonDecode(write.split(' ').skip(2).join(' ')) as Map<String, Object?>;
+
+  testWidgets('adds an item with a photo, then picks it out', (tester) async {
+    await open(tester, link: {'r': '1'});
+    await tap(tester, find.byTooltip('New item'));
+    expect(find.text('In Garage'), findsOneWidget);
+    await tester.enterText(field('Name'), 'Drill');
+    await tap(tester, find.text('Use 12'));
+    await tap(tester, find.text('Choose photos'));
+    await tap(tester, find.text('Save'));
+    expect(server.writes.first, 'POST /api/artifact <photo>');
+    expect(body(server.writes.last), {
+      'Title': 'Drill',
+      'ReferenceNumber': '12',
+      'Description': null,
+      'Quantity': null,
+      'ParentID': 1,
+      'ExcludeFromSuggestionSearch': false,
+      'Artifacts': [100],
+    });
+    expect(server.writes, hasLength(2));
+    expect(router.query, {'r': '1', 'i': '50'});
+    expect(find.text('Drill'), findsOneWidget);
+  });
+
+  testWidgets('edits, keeping what changed elsewhere meanwhile', (
+    tester,
+  ) async {
+    await open(tester, link: {'r': '2'});
+    await details(tester, 'Iron');
+    await tap(tester, find.text('Edit'));
+    await tester.enterText(field('Name'), 'Flat iron');
+    server.records[2]['Quantity'] = 4;
+    server.records[2]['ParentID'] = 1;
+    server.socket.incoming.add('update');
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Save'));
+    expect(server.writes, hasLength(1));
+    expect(server.writes.single, startsWith('PUT /api/record/3 '));
+    expect(body(server.writes.single), {
+      'Title': 'Flat iron',
+      'ReferenceNumber': null,
+      'Description': 'Red one',
+      'Quantity': 4,
+      'ParentID': 1,
+      'ExcludeFromSuggestionSearch': false,
+    });
+  });
+
+  testWidgets('swaps photos, deleting last', (tester) async {
+    await open(
+      tester,
+      before: () => server.records.last['Artifacts'] = [
+        {'ID': 7},
+        {'ID': 8},
+      ],
+    );
+    await details(tester, 'Kitchen');
+    await tap(tester, find.text('Edit'));
+    await tap(tester, find.byTooltip('Remove photo').first);
+    await tap(tester, find.text('Take photo'));
+    await tap(tester, find.text('Save'));
+    expect(server.writes, [
+      'POST /api/artifact <photo>',
+      'PATCH /api/record/4 {"Artifacts":[8,100]}',
+      'DELETE /api/artifact/7',
+    ]);
+  });
+
+  testWidgets('a failed save keeps the form and uploads only once', (
+    tester,
+  ) async {
+    await open(tester);
+    await tap(tester, find.byTooltip('New item'));
+    await tester.enterText(field('Name'), 'Drill');
+    await tap(tester, find.text('Choose photos'));
+    server.failing.add('POST /api/record');
+    await tap(tester, find.text('Save'));
+    expect(find.text('Couldn’t save: Broken'), findsOneWidget);
+    expect(field('Drill'), findsOneWidget);
+    server.failing.clear();
+    await tap(tester, find.text('Save'));
+    expect(server.writes.where((w) => w.endsWith('<photo>')), hasLength(1));
+    expect(find.text('Drill'), findsOneWidget);
+    expect(find.text('Save'), findsNothing);
+  });
+
+  testWidgets('a reference number in use can’t be saved', (tester) async {
+    await open(tester);
+    await tap(tester, find.byTooltip('New item'));
+    await tester.enterText(field('Reference number'), 'CZM1');
+    await tester.pump();
+    expect(find.text('Already in use'), findsOneWidget);
+    await tap(tester, find.text('Save'));
+    expect(server.writes, isEmpty);
+  });
+
+  testWidgets('asks before discarding changes only', (tester) async {
+    await open(tester);
+    await tap(tester, find.byTooltip('New item'));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Save'), findsNothing);
+
+    await tap(tester, find.byTooltip('New item'));
+    await tester.enterText(field('Name'), 'Drill');
+    await tester.pump();
+    // As a browser's Back does.
+    router.setNewRoutePath({'r': '1'});
+    await tester.pumpAndSettle();
+    expect(router.query, isEmpty);
+    expect(find.text('Discard your changes?'), findsOneWidget);
+    await tap(tester, find.text('Keep editing'));
+    expect(field('Drill'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Discard'));
+    expect(find.text('Save'), findsNothing);
+    expect(server.writes, isEmpty);
+  });
+
+  testWidgets('AI fills blanks, and offers the rest', (tester) async {
+    await open(
+      tester,
+      before: () => server.records.last['Artifacts'] = [
+        {'ID': 7},
+      ],
+    );
+    await details(tester, 'Kitchen');
+    await tap(tester, find.text('Edit'));
+    await tap(tester, find.text('Fill in with AI'));
+    expect(find.textContaining('Looking at the photo'), findsOneWidget);
+    server
+      ..suggestion = {
+        'status': 'ready',
+        'name': 'Sink',
+        'description': 'Steel',
+        'quantity': 1,
+      }
+      ..socket.incoming.add('suggestion_progress:3:artifact:7');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Looking at the photo'), findsNothing);
+    expect(field('Steel'), findsOneWidget);
+    expect(field('1'), findsOneWidget);
+    expect(field('Kitchen'), findsOneWidget);
+    await tap(tester, find.text('Use'));
+    expect(field('Sink'), findsOneWidget);
+    expect(find.text('Use'), findsNothing);
+  });
+
+  testWidgets('AI looks at a photo not saved yet', (tester) async {
+    await open(tester);
+    server.suggestion = {'name': 'Sink', 'description': ''};
+    await tap(tester, find.byTooltip('New item'));
+    await tap(tester, find.text('Choose photos'));
+    await tap(tester, find.text('Fill in with AI'));
+    expect(server.writes, ['POST /api/suggest <photo>']);
+    expect(field('Sink'), findsOneWidget);
+  });
+
+  testWidgets('a suggestion stands in for a missing name', (tester) async {
+    await open(
+      tester,
+      before: () {
+        server.suggestion = {'status': 'ready', 'name': 'Sink'};
+        server.records.addAll([
+          {
+            'ID': 5,
+            'Artifacts': [
+              {'ID': 7},
+            ],
+          },
+          {
+            'ID': 6,
+            'ExcludeFromSuggestionSearch': true,
+            'Artifacts': [
+              {'ID': 8},
+            ],
+          },
+        ]);
+      },
+    );
+    expect(find.text('Sink'), findsOneWidget);
+    expect(find.text('#6'), findsOneWidget);
+    expect(find.text('#5'), findsNothing);
+  });
+
+  testWidgets('moves, and undoes it', (tester) async {
+    await open(tester, link: {'r': '1'});
+    await details(tester, 'Tool box');
+    await tap(tester, find.text('Move'));
+    // Not into itself or what it holds.
+    expect(find.widgetWithText(ListTile, 'Iron'), findsNothing);
+    expect(find.widgetWithText(ListTile, 'Tool box'), findsNothing);
+    await tester.enterText(field('Name or number'), 'kitch');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await settle(tester);
+    expect(find.text('Moved Tool box to Kitchen'), findsOneWidget);
+    await tap(tester, find.text('Undo'));
+    expect(server.writes, [
+      'PATCH /api/record/2 {"ParentID":4}',
+      'PATCH /api/record/2 {"ParentID":1}',
+    ]);
+    expect(find.text('Tool box'), findsOneWidget);
+    // The snack bar's own clean-up must not outlast the test.
+    await settle(tester);
+  });
+
+  testWidgets('deleting the container showing goes up', (tester) async {
+    await open(tester, link: {'r': '2'});
+    await tap(tester, find.byTooltip('About Tool box'));
+    await tap(tester, find.text('Delete'));
+    expect(
+      find.text('This can’t be undone. What is inside moves to Garage.'),
+      findsOneWidget,
+    );
+    await tap(tester, find.text('Cancel'));
+    expect(server.writes, isEmpty);
+    await tap(tester, find.byTooltip('About Tool box'));
+    await tap(tester, find.text('Delete'));
+    await tap(tester, find.text('Delete').last);
+    expect(server.writes, ['DELETE /api/record/2']);
+    expect(router.query, {'r': '1'});
+    expect(find.textContaining('There is no record'), findsNothing);
+  });
+
+  testWidgets('a quick photo survives a failure', (tester) async {
+    await open(tester, link: {'r': '1'});
+    server.failing.add('POST /api/artifact');
+    await tap(tester, find.byTooltip('New item from a photo'));
+    expect(find.text('Couldn’t add the photo: Broken'), findsOneWidget);
+    await tester.pump(const Duration(minutes: 1));
+    server.failing.clear();
+    await tap(tester, find.text('Retry'));
+    expect(find.text('Added to Garage'), findsOneWidget);
+    expect(picker.sources, [ImageSource.camera]);
+    expect(body(server.writes.last), containsPair('Artifacts', [100]));
+    expect(body(server.writes.last), containsPair('ParentID', 1));
+    await settle(tester);
+  });
+
+  testWidgets('photos taken as the app was closed are offered', (tester) async {
+    await open(tester, before: () => picker.lost = [picker.photo]);
+    await settle(tester);
+    expect(find.text('New item'), findsOneWidget);
+    expect(find.byTooltip('Remove photo'), findsOneWidget);
+  });
+
+  testWidgets('finds similar items, and Back returns', (tester) async {
+    await open(
+      tester,
+      before: () => server.records.last['Artifacts'] = [
+        {'ID': 7},
+      ],
+    );
+    await details(tester, 'Kitchen');
+    await tap(tester, find.text('Find similar'));
+    expect(find.text('Items that look like Kitchen'), findsOneWidget);
+    expect(find.text('Iron'), findsOneWidget);
+    expect(find.text('Meaning'), findsNothing);
+    expect(server.searches, [
+      {'similar': '4'},
+    ]);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Garage'), findsOneWidget);
+    expect(find.textContaining('look like'), findsNothing);
+  });
+
+  testWidgets('searches by photo', (tester) async {
+    await open(tester);
+    await tap(tester, find.byTooltip('Search by photo'));
+    await tap(tester, find.text('Choose photo'));
+    expect(server.writes, ['POST /api/search/image <photo>']);
+    expect(find.text('Items that look like your photo'), findsOneWidget);
+    expect(find.text('Iron'), findsOneWidget);
+    await tap(tester, find.text('Clear'));
+    expect(find.text('Garage'), findsOneWidget);
+  });
+
+  testWidgets('results show changes, and leave a filter they stop matching', (
+    tester,
+  ) async {
+    await open(tester, link: {'q': 'iron'});
+    server.records[2]['Title'] = 'Flat iron';
+    server.socket.incoming.add('update');
+    await tester.pumpAndSettle();
+    expect(find.text('Flat iron'), findsOneWidget);
+
+    router.replace({'q': 'filter:missing-image'});
+    await tester.pumpAndSettle();
+    expect(find.text('Kitchen'), findsOneWidget);
+    server.records.last['Artifacts'] = [
+      {'ID': 7},
+    ];
+    server.socket.incoming.add('update');
+    await tester.pumpAndSettle();
+    expect(find.text('Kitchen'), findsNothing);
+    expect(find.text('Garage'), findsWidgets);
+  });
+
+  for (final width in [320.0, 1200.0]) {
+    testWidgets('forms fit $width wide with large text', (tester) async {
+      tester.view.physicalSize = Size(width, 700);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      await open(tester, link: {'r': '1'});
+      await details(tester, 'Tool box');
+      await tap(tester, find.text('Edit'));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await details(tester, 'Tool box');
+      await tap(tester, find.text('Move'));
+      expect(tester.takeException(), isNull);
+    });
+  }
+}

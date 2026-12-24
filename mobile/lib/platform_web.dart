@@ -1,3 +1,5 @@
+import 'dart:js_interop';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:web/web.dart' as web;
@@ -30,6 +32,13 @@ Future<void> writeToken(Uri server, String? token) async {
     web.document.cookie = '$_key=$token; path=/; SameSite=Strict';
   }
 }
+
+final _ask = ((web.Event e) => e.preventDefault()).toJS;
+
+/// Has the browser ask before leaving the page.
+void warnOnLeaving(bool warn) => warn
+    ? web.window.addEventListener('beforeunload', _ask)
+    : web.window.removeEventListener('beforeunload', _ask);
 
 /// Leaves for the existing site's sign-in, which comes back here.
 bool signInOnSite() {

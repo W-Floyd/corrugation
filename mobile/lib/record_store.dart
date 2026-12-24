@@ -31,6 +31,7 @@ class RecordStore extends ChangeNotifier {
   WebSocketChannel? _socket;
   Timer? _retry;
   int _loads = 0;
+  Future<void>? _newest;
   bool _disposed = false;
 
   void start() {
@@ -44,8 +45,10 @@ class RecordStore extends ChangeNotifier {
     if (_socket == null) _listen();
   }
 
-  Future<void> reload() async {
-    final load = ++_loads;
+  /// Completes once what it shows is at least as new as this call.
+  Future<void> reload() => _newest = _reload(++_loads);
+
+  Future<void> _reload(int load) async {
     String? problem;
     Inventory? loaded;
     try {
@@ -54,7 +57,8 @@ class RecordStore extends ChangeNotifier {
       problem = '$e';
     }
     // Reloads overlap, and only the newest counts.
-    if (_disposed || load != _loads) return;
+    if (_disposed) return;
+    if (load != _loads) return _newest;
     inventory = loaded ?? inventory;
     error = problem;
     notifyListeners();

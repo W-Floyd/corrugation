@@ -28,6 +28,9 @@ Future<void> writeToken(Uri server, String? token) => token == null
     ? SharedPreferencesAsync().remove(_key(server))
     : SharedPreferencesAsync().setString(_key(server), token);
 
+/// Has the browser ask before leaving the page.
+void warnOnLeaving(bool warn) {}
+
 /// Leaves for the existing site's sign-in; false if there is none to leave for.
 bool signInOnSite() => false;
 

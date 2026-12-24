@@ -1,84 +1,12 @@
-import 'dart:async';
-import 'dart:convert';
-
 import 'package:corrugation/app_router.dart';
-import 'package:corrugation/home_page.dart';
-import 'package:corrugation/record_store.dart';
 import 'package:corrugation/session.dart';
-import 'package:corrugation/settings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
-import 'package:stream_channel/stream_channel.dart';
-import 'package:web_socket_channel/web_socket_channel.dart';
 
-class _Socket extends StreamChannelMixin<dynamic> implements WebSocketChannel {
-  final incoming = StreamController<dynamic>();
-
-  @override
-  Future<void> get ready => Future.value();
-  @override
-  Stream<dynamic> get stream => incoming.stream;
-  @override
-  WebSocketSink get sink => _Sink();
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _Sink implements WebSocketSink {
-  @override
-  Future<void> close([int? closeCode, String? closeReason]) async {}
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-/// A server whose records and search answers tests can change.
-class _Server {
-  List<Map<String, Object?>> records = [
-    {'ID': 1, 'Title': 'Garage', 'ReferenceNumber': 'CZM1'},
-    {'ID': 2, 'ParentID': 1, 'Title': 'Tool box'},
-    {'ID': 3, 'ParentID': 2, 'Title': 'Iron', 'Description': 'Red one'},
-    {'ID': 4, 'Title': 'Kitchen'},
-  ];
-  int searchStatus = 200;
-  bool indexer = true;
-  List<int> hits = [3];
-  Map<String, Object?> progress = {};
-  int recordsStatus = 200;
-  final searches = <Map<String, String>>[];
-  final socket = _Socket();
-  String? saved = 'tok';
-
-  Future<http.Response> answer(http.Request request) async {
-    final query = request.url.queryParameters;
-    http.Response json(Object? body, [int status = 200]) =>
-        http.Response(jsonEncode(body), status);
-    switch (request.url.path) {
-      case '/api/records' when query.containsKey('search'):
-        searches.add(query);
-        if (!indexer && query.containsKey('searchTextEmbedded')) {
-          return json({'title': 'Internal Server Error'}, 500);
-        }
-        return json([
-          for (final r in records)
-            if (hits.contains(r['ID'])) r,
-        ], searchStatus);
-      case '/api/records':
-        return json(records, recordsStatus);
-      case '/api/embeddings/search-progress':
-        return json(progress);
-      case '/api/me':
-        return json({'username': 'me'});
-      case '/api/auth/config':
-        return json({'enabled': true});
-    }
-    return http.Response('', 404);
-  }
-}
+import 'fake_server.dart';
 
 void main() {
-  late _Server server;
+  late FakeServer server;
   late AppRouter router;
   late Session session;
 
@@ -86,34 +14,8 @@ void main() {
     WidgetTester tester, {
     Map<String, String> link = const {},
   }) async {
-    server = _Server();
-    session = Session(
-      Uri.parse('https://box.example'),
-      token: 'tok',
-      saveToken: (t) async => server.saved = t,
-      client: MockClient((r) => server.answer(r)),
-    );
-    await session.start();
-    router = AppRouter(
-      pageBuilder: () => MaterialPage(
-        child: HomePage(
-          settings: Settings(server: session.server),
-          onSettings: (_) async {},
-          session: session,
-          router: router,
-          store: RecordStore(session.api, connect: (_) => server.socket),
-        ),
-      ),
-    );
-    if (link.isNotEmpty) router.replace(link);
-    await tester.pumpWidget(
-      MaterialApp.router(
-        routerDelegate: router,
-        backButtonDispatcher: RootBackButtonDispatcher(),
-      ),
-    );
-    await tester.pumpAndSettle();
-    addTearDown(() => tester.pumpWidget(const SizedBox()));
+    server = FakeServer();
+    (:session, :router) = await openHome(tester, server, link: link);
   }
 
   Future<bool> back(WidgetTester tester) async {

@@ -21,6 +21,7 @@ class RecordCard extends StatelessWidget {
     required this.api,
     required this.inside,
     this.path,
+    this.suggested,
     this.selected = false,
     required this.onTap,
     required this.onDetails,
@@ -38,6 +39,9 @@ class RecordCard extends StatelessWidget {
   /// Where it is, for search results.
   final String? path;
   final bool selected;
+
+  /// The AI's name for it, standing in for a missing one.
+  final String? suggested;
   final VoidCallback onTap;
   final VoidCallback onDetails;
 
@@ -108,10 +112,15 @@ class RecordCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      record.name,
+                      suggested ?? record.name,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleSmall,
+                      style: suggested == null
+                          ? theme.textTheme.titleSmall
+                          : theme.textTheme.titleSmall?.copyWith(
+                              fontStyle: FontStyle.italic,
+                              color: colors.onSurfaceVariant,
+                            ),
                     ),
                     if (facts.isNotEmpty)
                       Text(
