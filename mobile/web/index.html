@@ -16,8 +16,40 @@
 
   <title>Corrugation</title>
   <link rel="manifest" href="manifest.json">
+
+  <!-- Otherwise asked for only once the app and its renderer have loaded. As in pubspec.yaml. -->
+  <link rel="preload" href="main.dart.js" as="script">
+  <link rel="preload" href="assets/FontManifest.json" as="fetch" crossorigin>
+  <link rel="preload" href="assets/fonts/MaterialIcons-Regular.otf" as="fetch" crossorigin>
+  <link rel="preload" href="assets/fonts/Roboto-Regular.ttf" as="fetch" crossorigin>
+  <link rel="preload" href="assets/fonts/Roboto-Medium.ttf" as="fetch" crossorigin>
+  <link rel="preload" href="assets/fonts/Roboto-Bold.ttf" as="fetch" crossorigin>
+
+  <style>
+    /* The colours are the app's own backgrounds, so that it doesn't flash as it appears. */
+    html { color-scheme: light dark; background: light-dark(#f9f9ff, #111318); }
+    #loading {
+      position: fixed; inset: 0;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 32px;
+    }
+    #loading img { width: 96px; height: 96px; }
+    #loading div { width: 160px; height: 4px; border-radius: 2px; overflow: hidden; background: #8884; }
+    /* Only transforms keep moving while the app starts up. */
+    #loading div::before {
+      content: ""; display: block; width: 40%; height: 100%; border-radius: 2px; background: #3b82f6;
+      animation: slide 1.2s ease-in-out infinite alternate;
+    }
+    @keyframes slide { to { transform: translateX(150%); } }
+  </style>
 </head>
 <body>
+  <div id="loading" role="progressbar" aria-label="Loading Corrugation">
+    <img src="icons/Icon-192.png" alt="">
+    <div></div>
+  </div>
+  <script>
+    addEventListener('flutter-first-frame', () => document.getElementById('loading').remove(), { once: true });
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

@@ -160,13 +160,18 @@ func main() {
 					return
 				}
 				path := filepath.Join(dist, filepath.Clean(r.URL.Path))
+				serve := http.ServeFile
+				// The Flutter client, a second SPA beside the main one.
+				inApp := strings.HasPrefix(r.URL.Path, "/app/")
+				if inApp {
+					serve = backend.ServeRevalidated
+				}
 				if info, err := os.Stat(path); err == nil && !info.IsDir() {
-					http.ServeFile(w, r, path)
+					serve(w, r, path)
 					return
 				}
-				// The Flutter client, a second SPA beside the main one.
-				if app := filepath.Join(dist, "app", "index.html"); strings.HasPrefix(r.URL.Path, "/app/") && fileExists(app) {
-					http.ServeFile(w, r, app)
+				if app := filepath.Join(dist, "app", "index.html"); inApp && fileExists(app) {
+					serve(w, r, app)
 					return
 				}
 				http.ServeFile(w, r, filepath.Join(dist, "index.html"))
