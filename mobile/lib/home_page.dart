@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'api.dart';
 import 'app_router.dart';
+import 'commands.dart';
 import 'finder_page.dart';
 import 'inventory.dart';
 import 'labels_page.dart';
@@ -45,6 +48,9 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   static const _gap = 12.0;
 
+  /// How wide a window needs to be to show details beside the list.
+  static const _roomy = 1000.0;
+
   late final _store = widget.store ?? RecordStore(widget.session.api);
   late final _search = RecordSearch(_store);
   late final _suggestions = Suggestions(_store);
@@ -69,8 +75,33 @@ class _HomePageState extends State<HomePage> {
 
   final _scroll = ScrollController();
 
-  /// The selected record already scrolled to.
+  /// Has the focus unless something in the page does, so that the page's keys work.
+  final _keys = FocusScopeNode(
+    // As pages do, so that Tab still reaches the browser's own controls.
+    traversalEdgeBehavior: kIsWeb
+        ? TraversalEdgeBehavior.leaveFlutterView
+        : TraversalEdgeBehavior.closedLoop,
+  );
+
+  /// The record highlighted, which keys act on.
+  int? _cursor;
+
+  /// Where in the list it was last.
+  int _cursorAt = 0;
+
+  /// What to highlight in the list opened next.
+  int? _cursorNext;
+
+  /// Whether to highlight the first record once there are any.
+  bool _wantFirst = false;
+
+  /// The list and the record picked out by the link that [_cursor] was last set for.
+  Object? _list;
+  int? _picked;
+
+  /// The highlighted record already scrolled to.
   int? _shown;
+  int _columns = 1;
 
   AppRouter get _router => widget.router;
   String get _query => _router.query['q'] ?? '';
@@ -79,6 +110,24 @@ class _HomePageState extends State<HomePage> {
     final inventory? => resolvePlace(_router.query, inventory),
     null => const Place(),
   };
+
+  List<Record> get _records => _search.active
+      ? _search.results
+      : _store.inventory?.childrenOf(_place.id) ?? const [];
+
+  Record? get _highlighted =>
+      _records.where((r) => r.id == _cursor).firstOrNull;
+
+  bool get _wide => MediaQuery.sizeOf(context).width >= _roomy;
+
+  /// Tells apart the lists that can show.
+  Object get _listKey => (
+    _place.id,
+    _query,
+    _router.query['like'],
+    _router.query['photo'],
+    _search.active ? (_search.kinds, _search.everywhere) : null,
+  );
 
   @override
   void initState() {
@@ -89,6 +138,7 @@ class _HomePageState extends State<HomePage> {
     _store
       ..addListener(_follow)
       ..start();
+    _search.addListener(_followList);
     _lifecycle = AppLifecycleListener(onResume: _store.resume);
     _actions.recoverPhotos();
   }
@@ -115,6 +165,7 @@ class _HomePageState extends State<HomePage> {
     _store.dispose();
     _text.dispose();
     _textFocus.dispose();
+    _keys.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -132,6 +183,307 @@ class _HomePageState extends State<HomePage> {
       like: _like,
       photo: _actions.searchPhotos[_router.query['photo']],
     );
+    _followList();
+  }
+
+  /// Keeps the highlight on something in the list showing.
+  void _followList() {
+    final list = _listKey;
+    if (list != _list) {
+      _list = list;
+      _picked = null;
+      _cursor = _cursorNext;
+      _cursorNext = null;
+      _cursorAt = 0;
+    }
+    if (_search.active && _search.running) return;
+    final picked = _place.selected?.id;
+    if (picked != _picked) {
+      _picked = picked;
+      _cursor = picked ?? _cursor;
+    }
+    final records = _records;
+    if (_wantFirst) {
+      _wantFirst = false;
+      _cursor = records.firstOrNull?.id;
+    }
+    if (_cursor == null) return;
+    final at = records.indexWhere((r) => r.id == _cursor);
+    if (at >= 0) {
+      _cursorAt = at;
+    } else {
+      // Deleted or moved away, so the next takes its place.
+      _cursor = records.isEmpty
+          ? null
+          : records[math.min(_cursorAt, records.length - 1)].id;
+    }
+  }
+
+  void _highlight(int? id) => setState(() {
+    _cursor = id;
+    _followList();
+  });
+
+  /// Gives the keys back to the page.
+  void _releaseFocus() {
+    if (!_keys.hasPrimaryFocus) FocusManager.instance.primaryFocus?.unfocus();
+  }
+
+  KeyEventResult _onKey(FocusNode _, KeyEvent event) {
+    if (event is KeyUpEvent || _store.inventory == null) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed ||
+        keyboard.isMetaPressed ||
+        keyboard.isAltPressed) {
+      if (key != LogicalKeyboardKey.keyK ||
+          keyboard.isAltPressed ||
+          event is KeyRepeatEvent) {
+        return KeyEventResult.ignored;
+      }
+      _showCommands();
+      return KeyEventResult.handled;
+    }
+    if (_textFocus.hasFocus) {
+      // An input method uses these too.
+      if (_text.value.composing.isValid) return KeyEventResult.ignored;
+      if (key == LogicalKeyboardKey.escape) {
+        _textFocus.unfocus();
+      } else if (key == LogicalKeyboardKey.arrowDown) {
+        _textFocus.unfocus();
+        _wantFirst = true;
+        _submit(_text.text);
+        _highlight(_cursor);
+      } else {
+        return KeyEventResult.ignored;
+      }
+      return KeyEventResult.handled;
+    }
+    final step = switch (key) {
+      LogicalKeyboardKey.arrowLeft => -1,
+      LogicalKeyboardKey.arrowRight => 1,
+      LogicalKeyboardKey.arrowUp => -_columns,
+      LogicalKeyboardKey.arrowDown => _columns,
+      _ => null,
+    };
+    if (step != null) {
+      _step(step);
+      return KeyEventResult.handled;
+    }
+    if (event is KeyRepeatEvent) return KeyEventResult.ignored;
+    if (key == LogicalKeyboardKey.escape) {
+      if (_cursor != null) {
+        _highlight(null);
+      } else if (_search.active) {
+        _clearSearch();
+      } else {
+        return KeyEventResult.ignored;
+      }
+      return KeyEventResult.handled;
+    }
+    // It presses whatever has the focus.
+    if (key == LogicalKeyboardKey.enter && !_keys.hasPrimaryFocus) {
+      return KeyEventResult.ignored;
+    }
+    for (final c in _commands()) {
+      if (c.run != null && c.keys.any((k) => k.accepts(event))) {
+        c.run!();
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _step(int by) {
+    _releaseFocus();
+    final records = _records;
+    if (records.isEmpty || _search.running) return;
+    if (_highlighted == null) return _highlight(records.first.id);
+    final to = _cursorAt + by;
+    if (to < 0) return;
+    if (to < records.length) return _highlight(records[to].id);
+    // Down to a last row that is shorter.
+    if (_cursorAt ~/ _columns < (records.length - 1) ~/ _columns) {
+      _highlight(records.last.id);
+    }
+  }
+
+  /// What the keyboard and the command palette can do now.
+  List<Command> _commands() {
+    final place = _place;
+    final container = place.container;
+    final highlighted = _highlighted;
+    // What the details beside the list are of.
+    final subject = highlighted ?? container;
+    final searching = _search.active && !_search.byPhoto;
+    final k = _search.kinds;
+    VoidCallback? act(RecordAction action, Record? r) =>
+        r == null ? null : () => _actions.run(action, r);
+    Hotkey letter(String label, LogicalKeyboardKey key, {bool shift = false}) =>
+        Hotkey(label, key, shift: shift);
+    Command toggle(
+      String what,
+      bool on,
+      SearchKinds Function(bool) change,
+      Hotkey key,
+    ) => Command(
+      '${on ? 'Don’t search' : 'Search'} $what',
+      on ? Icons.check_box_outlined : Icons.check_box_outline_blank,
+      searching ? () => _search.setKinds(change(!on)) : null,
+      [key],
+    );
+    final of = subject == null ? '' : ' ${subject.name}';
+    final inside = highlighted == null ? '' : ' ${highlighted.name}';
+    return [
+      Command('Search', Icons.search, _textFocus.requestFocus, const [
+        Hotkey.character('/'),
+      ]),
+      Command(
+        'Open$inside',
+        Icons.folder_open,
+        highlighted == null ? null : () => _enter(highlighted),
+        const [Hotkey('Enter', LogicalKeyboardKey.enter)],
+      ),
+      Command(
+        'Go up a level',
+        Icons.arrow_upward,
+        container == null ? null : () => _goUp(container),
+        const [Hotkey('Backspace', LogicalKeyboardKey.backspace)],
+      ),
+      Command(
+        'New item in ${container?.name ?? 'World'}',
+        Icons.add,
+        () => _actions.add(place.id),
+        [letter('N', LogicalKeyboardKey.keyN)],
+      ),
+      Command(
+        'New item inside$inside',
+        Icons.add,
+        act(RecordAction.addInside, highlighted),
+        [letter('Shift+N', LogicalKeyboardKey.keyN, shift: true)],
+      ),
+      Command('Edit$of', Icons.edit_outlined, act(RecordAction.edit, subject), [
+        letter('E', LogicalKeyboardKey.keyE),
+      ]),
+      Command(
+        'Move$of',
+        Icons.drive_file_move_outline,
+        act(RecordAction.move, subject),
+        [letter('M', LogicalKeyboardKey.keyM)],
+      ),
+      Command(
+        'Delete$inside',
+        Icons.delete_outline,
+        act(RecordAction.delete, highlighted),
+        [
+          letter('D', LogicalKeyboardKey.keyD),
+          letter('Del', LogicalKeyboardKey.delete),
+        ],
+      ),
+      if (canTakePhoto) ...[
+        Command(
+          'Add a photo to$of',
+          Icons.add_a_photo_outlined,
+          act(RecordAction.addPhoto, subject),
+          [letter('P', LogicalKeyboardKey.keyP)],
+        ),
+        Command(
+          'New item from a photo in ${container?.name ?? 'World'}',
+          Icons.photo_camera_outlined,
+          () => _actions.addFromPhoto(place.id),
+          [letter('C', LogicalKeyboardKey.keyC)],
+        ),
+        Command(
+          'New item from a photo inside$inside',
+          Icons.photo_camera_outlined,
+          act(RecordAction.photoInside, highlighted),
+          [letter('Shift+C', LogicalKeyboardKey.keyC, shift: true)],
+        ),
+      ],
+      Command(
+        'Find items like$of',
+        Icons.image_search,
+        subject == null || subject.photos.isEmpty
+            ? null
+            : act(RecordAction.similar, subject),
+        [letter('Shift+S', LogicalKeyboardKey.keyS, shift: true)],
+      ),
+      Command('Search by photo', Icons.image_search, _actions.searchByPhoto),
+      if (canFindByCamera) Command('Find with camera', Icons.view_in_ar, _find),
+      Command(
+        _search.everywhere ? 'Search only here' : 'Search everywhere',
+        Icons.public,
+        searching && container != null
+            ? () => _search.setEverywhere(!_search.everywhere)
+            : null,
+        [letter('G', LogicalKeyboardKey.keyG)],
+      ),
+      toggle(
+        'text',
+        k.text,
+        (on) => k.copyWith(text: on),
+        letter('T', LogicalKeyboardKey.keyT),
+      ),
+      toggle(
+        'by meaning',
+        k.meaning,
+        (on) => k.copyWith(meaning: on),
+        letter('W', LogicalKeyboardKey.keyW),
+      ),
+      toggle(
+        'photos',
+        k.photos,
+        (on) => k.copyWith(photos: on),
+        letter('I', LogicalKeyboardKey.keyI),
+      ),
+      toggle(
+        'AI suggestions',
+        k.suggestions,
+        (on) => k.copyWith(suggestions: on),
+        letter('S', LogicalKeyboardKey.keyS),
+      ),
+      Command('Print labels', Icons.qr_code_2, () => _printLabels(place)),
+      Command('Settings', Icons.settings_outlined, _openSettings),
+      Command(
+        'Show all commands',
+        Icons.keyboard_outlined,
+        _showCommands,
+        const [Hotkey.character('?')],
+      ),
+    ];
+  }
+
+  void _showCommands() {
+    _textFocus.unfocus();
+    showCommands(
+      context,
+      // It is what is showing.
+      commands: [
+        for (final c in _commands())
+          if (c.run != _showCommands) c,
+      ],
+      inventory: _store.inventory!,
+      onOpen: (r) => _open(_store.inventory!.linkTo(r)),
+    );
+  }
+
+  /// Does what a click would, except that details beside the list give way to the photos.
+  void _enter(Record r) {
+    if (_store.inventory!.childrenOf(r.id).isNotEmpty) {
+      _wantFirst = true;
+      _openContainer(r.id);
+    } else if (!_wide) {
+      _showDetails(r);
+    } else if (r.photos.isNotEmpty) {
+      openPhotos(context, _store.api, r.photos, 0);
+    }
+  }
+
+  void _goUp(Record container) {
+    _cursorNext = container.id;
+    _openContainer(container.parentId ?? 0);
   }
 
   void _onText(String text) {
@@ -177,6 +529,9 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _showDetails(Record record) async {
     _textFocus.unfocus();
+    if (_wide) {
+      return _highlight(record.id == _place.container?.id ? null : record.id);
+    }
     final link = await showRecordDetails(
       context,
       record: record,
@@ -246,68 +601,139 @@ class _HomePageState extends State<HomePage> {
         onPopInvokedWithResult: (popped, _) {
           if (!popped) _onBack();
         },
-        child: Scaffold(
-          body: SafeArea(
-            bottom: false,
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                  child: _searchBar(place),
-                ),
-                if (_search.active && !_search.byPhoto) _filters(place),
-                _Breadcrumbs(
-                  path: [
-                    if (place.container case final container?) ...[
-                      ..._store.inventory!.containersOf(container.id),
-                      container,
-                    ],
-                  ],
-                  onOpen: _openContainer,
-                  onDetails: _showDetails,
-                ),
-                ..._notices(place),
-                Expanded(child: _body(place)),
-              ],
-            ),
-          ),
-          floatingActionButton: canFindByCamera
-              ? FloatingActionButton.extended(
-                  onPressed: _find,
-                  icon: const Icon(Icons.view_in_ar),
-                  label: const Text('Find'),
-                )
-              : null,
-          floatingActionButtonLocation:
-              FloatingActionButtonLocation.endContained,
-          bottomNavigationBar: _store.inventory == null
-              ? null
-              : BottomAppBar(
-                  child: Row(
-                    children: [
-                      IconButton(
-                        tooltip: 'New item',
-                        icon: const Icon(Icons.add),
-                        onPressed: () => _actions.add(place.id),
-                      ),
-                      if (canTakePhoto)
-                        IconButton(
-                          tooltip: 'New item from a photo',
-                          icon: const Icon(Icons.add_a_photo_outlined),
-                          onPressed: () => _actions.addFromPhoto(place.id),
-                        ),
-                      IconButton(
-                        tooltip: 'Search by photo',
-                        icon: const Icon(Icons.image_search),
-                        onPressed: _actions.searchByPhoto,
-                      ),
-                    ],
-                  ),
-                ),
+        child: FocusScope(
+          node: _keys,
+          autofocus: true,
+          onKeyEvent: _onKey,
+          child: _wide ? _wideLayout(place) : _narrowLayout(place),
         ),
       );
     },
   );
+
+  Widget _narrowLayout(Place place) => Scaffold(
+    body: SafeArea(bottom: false, child: _listing(place, _searchBar(place))),
+    floatingActionButton: _findButton,
+    floatingActionButtonLocation: FloatingActionButtonLocation.endContained,
+    bottomNavigationBar: _store.inventory == null
+        ? null
+        : BottomAppBar(child: Row(children: _addButtons(place))),
+  );
+
+  Widget _wideLayout(Place place) => Scaffold(
+    body: SafeArea(
+      bottom: false,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: _listing(
+              place,
+              Row(
+                spacing: 4,
+                children: [
+                  Expanded(child: _searchBar(place)),
+                  if (_store.inventory != null) ..._addButtons(place),
+                ],
+              ),
+            ),
+          ),
+          const VerticalDivider(width: 1),
+          SizedBox(
+            width: (MediaQuery.sizeOf(context).width * 0.36).clamp(360, 560),
+            child: _pane(place),
+          ),
+        ],
+      ),
+    ),
+    floatingActionButton: _findButton,
+    floatingActionButtonLocation: FloatingActionButtonLocation.startFloat,
+  );
+
+  Widget? get _findButton => canFindByCamera
+      ? FloatingActionButton.extended(
+          onPressed: _find,
+          icon: const Icon(Icons.view_in_ar),
+          label: const Text('Find'),
+        )
+      : null;
+
+  List<Widget> _addButtons(Place place) => [
+    IconButton(
+      tooltip: withKey('New item', 'N'),
+      icon: const Icon(Icons.add),
+      onPressed: () => _actions.add(place.id),
+    ),
+    if (canTakePhoto)
+      IconButton(
+        tooltip: withKey('New item from a photo', 'C'),
+        icon: const Icon(Icons.add_a_photo_outlined),
+        onPressed: () => _actions.addFromPhoto(place.id),
+      ),
+    IconButton(
+      tooltip: 'Search by photo',
+      icon: const Icon(Icons.image_search),
+      onPressed: _actions.searchByPhoto,
+    ),
+  ];
+
+  /// The records showing, under [bar] and what else there is to say about them.
+  Widget _listing(Place place, Widget bar) => Column(
+    children: [
+      Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 0), child: bar),
+      if (_search.active && !_search.byPhoto) _filters(place),
+      _Breadcrumbs(
+        path: [
+          if (place.container case final container?) ...[
+            ..._store.inventory!.containersOf(container.id),
+            container,
+          ],
+        ],
+        onOpen: _openContainer,
+        onDetails: _showDetails,
+      ),
+      ..._notices(place),
+      Expanded(child: _body(place)),
+    ],
+  );
+
+  /// The details of what is highlighted, or else of where this is.
+  Widget _pane(Place place) {
+    final highlighted = _highlighted;
+    final record = highlighted ?? place.container;
+    if (record == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            hasKeyboard
+                ? 'Choose an item to see it here.\nPress ? for what the keyboard can do.'
+                : 'Choose an item to see it here.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+    final inventory = _store.inventory!;
+    // Already in view, with nothing in it to open.
+    final inPlace =
+        highlighted != null &&
+        !_search.active &&
+        inventory.childrenOf(record.id).isEmpty;
+    return DetailsPane(
+      key: ValueKey(record.id),
+      details: RecordDetails(
+        record: record,
+        inventory: inventory,
+        api: _store.api,
+        suggestion: _suggestions.of(record),
+        onAction: (action) => _actions.run(action, record),
+        onOpen: highlighted == null || inPlace ? null : _open,
+        strip: false,
+        contents: highlighted != null,
+      ),
+    );
+  }
 
   Widget _searchBar(Place place) => SearchBar(
     controller: _text,
@@ -339,6 +765,12 @@ class _HomePageState extends State<HomePage> {
 
   Widget _menu(Place place) => MenuAnchor(
     menuChildren: [
+      if (hasKeyboard)
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.keyboard_outlined),
+          onPressed: _store.inventory == null ? null : _showCommands,
+          child: const Text('Commands (?)'),
+        ),
       MenuItemButton(
         leadingIcon: const Icon(Icons.open_in_browser),
         onPressed: () =>
@@ -375,12 +807,17 @@ class _HomePageState extends State<HomePage> {
 
   Widget _filters(Place place) {
     final k = _search.kinds;
-    Widget chip(String label, bool on, SearchKinds Function(bool) change) =>
-        FilterChip(
-          label: Text(label),
-          selected: on,
-          onSelected: (on) => _search.setKinds(change(on)),
-        );
+    Widget chip(
+      String label,
+      String key,
+      bool on,
+      SearchKinds Function(bool) change,
+    ) => FilterChip(
+      label: Text(label),
+      tooltip: hasKeyboard ? 'Key: $key' : null,
+      selected: on,
+      onSelected: (on) => _search.setKinds(change(on)),
+    );
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -391,14 +828,16 @@ class _HomePageState extends State<HomePage> {
             FilterChip(
               avatar: const Icon(Icons.public),
               label: const Text('Everywhere'),
+              tooltip: hasKeyboard ? 'Key: G' : null,
               selected: _search.everywhere,
               onSelected: _search.setEverywhere,
             ),
-          chip('Text', k.text, (on) => k.copyWith(text: on)),
-          chip('Meaning', k.meaning, (on) => k.copyWith(meaning: on)),
-          chip('Photos', k.photos, (on) => k.copyWith(photos: on)),
+          chip('Text', 'T', k.text, (on) => k.copyWith(text: on)),
+          chip('Meaning', 'W', k.meaning, (on) => k.copyWith(meaning: on)),
+          chip('Photos', 'I', k.photos, (on) => k.copyWith(photos: on)),
           chip(
             'AI suggestions',
+            'S',
             k.suggestions,
             (on) => k.copyWith(suggestions: on),
           ),
@@ -460,9 +899,7 @@ class _HomePageState extends State<HomePage> {
         return _Problem('Search failed.\n${_search.error}');
       }
     }
-    final records = _search.active
-        ? _search.results
-        : inventory.childrenOf(place.id);
+    final records = _records;
     return RefreshIndicator(
       onRefresh: _store.reload,
       child: LayoutBuilder(
@@ -473,16 +910,11 @@ class _HomePageState extends State<HomePage> {
           final height =
               cell * 0.7 +
               MediaQuery.textScalerOf(context).scale(RecordCard.textHeight);
-          _scrollTo(place.selected, records, columns, height + _gap);
+          _columns = columns;
+          _reveal(records, height + _gap);
           return CustomScrollView(
             // Remembers how far down each list was, so each needs its own.
-            key: PageStorageKey((
-              place.id,
-              _query,
-              _router.query['like'],
-              _router.query['photo'],
-              _search.active ? (_search.kinds, _search.everywhere) : null,
-            )),
+            key: PageStorageKey(_listKey),
             controller: _scroll,
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
@@ -514,7 +946,7 @@ class _HomePageState extends State<HomePage> {
                       path: _search.active
                           ? pathOf(inventory.containersOf(r.id))
                           : null,
-                      selected: r.id == place.selected?.id,
+                      selected: r.id == _cursor,
                       suggested: _suggestions.nameFor(r),
                       suggesting:
                           r.blank &&
@@ -534,23 +966,22 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// Brings [selected] into view, once each time one is picked out.
-  void _scrollTo(
-    Record? selected,
-    List<Record> among,
-    int columns,
-    double row,
-  ) {
-    if (selected?.id == _shown) return;
-    _shown = selected?.id;
-    if (selected == null) return;
-    final index = among.indexWhere((r) => r.id == selected.id);
+  /// Scrolls just enough to show the highlighted record, once each time that changes.
+  void _reveal(List<Record> among, double row) {
+    if (_cursor == _shown) return;
+    _shown = _cursor;
+    final index = among.indexWhere((r) => r.id == _cursor);
+    if (index < 0) return;
+    final top = index ~/ _columns * row;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scroll.hasClients || index < 0) return;
+      if (!_scroll.hasClients) return;
       final position = _scroll.position;
-      _scroll.jumpTo(
-        math.min(index ~/ columns * row, position.maxScrollExtent),
+      final to = position.pixels.clamp(
+        // The gaps above and below it show too.
+        math.min(top, top + row + _gap - position.viewportDimension),
+        top,
       );
+      _scroll.jumpTo(to.clamp(0.0, position.maxScrollExtent).toDouble());
     });
   }
 }

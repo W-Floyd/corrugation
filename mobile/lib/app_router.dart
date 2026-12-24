@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'place.dart';
@@ -74,11 +75,20 @@ class AppRouter extends RouterDelegate<Query> with ChangeNotifier {
       navigatorKey.currentState?.maybePop() ?? SynchronousFuture(false);
 
   @override
-  Widget build(BuildContext context) => Navigator(
-    key: navigatorKey,
-    pages: [pageBuilder()],
-    onDidRemovePage: (_) {},
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {const SingleActivator(LogicalKeyboardKey.escape): _close},
+    child: Navigator(
+      key: navigatorKey,
+      pages: [pageBuilder()],
+      onDidRemovePage: (_) {},
+    ),
   );
+
+  /// Closes what is on top of the page, if anything.
+  void _close() {
+    final navigator = navigatorKey.currentState;
+    if (navigator != null && navigator.canPop()) navigator.maybePop();
+  }
 }
 
 class QueryParser extends RouteInformationParser<Query> {

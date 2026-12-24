@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'api.dart';
+import 'commands.dart';
 import 'discard.dart';
 import 'jobs_page.dart';
 import 'platform.dart';
@@ -313,99 +314,102 @@ class _SettingsPageState extends State<SettingsPage> {
       onPopInvokedWithResult: (popped, _) {
         if (!popped) _onBack();
       },
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Settings'),
-          actions: [
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: FilledButton(
-                onPressed: _changed && !_busy ? _save : null,
-                child: const Text('Save'),
+      child: SaveKeys(
+        onSave: _changed && !_busy ? _save : null,
+        child: Scaffold(
+          appBar: AppBar(
+            title: const Text('Settings'),
+            actions: [
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: FilledButton(
+                  onPressed: _changed && !_busy ? _save : null,
+                  child: const Text('Save'),
+                ),
               ),
-            ),
-          ],
-          bottom: _busy
-              ? const PreferredSize(
-                  preferredSize: Size.fromHeight(4),
-                  child: LinearProgressIndicator(),
-                )
-              : null,
-        ),
-        body: AbsorbPointer(
-          absorbing: _busy,
-          child: SafeArea(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 640),
-                child: Form(
-                  key: _form,
-                  // Not a ListView, which drops, and so doesn't check, fields scrolled away.
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (_error != null) _problem(_error!),
-                        if (fixedServer == null)
+            ],
+            bottom: _busy
+                ? const PreferredSize(
+                    preferredSize: Size.fromHeight(4),
+                    child: LinearProgressIndicator(),
+                  )
+                : null,
+          ),
+          body: AbsorbPointer(
+            absorbing: _busy,
+            child: SafeArea(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 640),
+                  child: Form(
+                    key: _form,
+                    // Not a ListView, which drops, and so doesn't check, fields scrolled away.
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (_error != null) _problem(_error!),
+                          if (fixedServer == null)
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(Icons.dns_outlined),
+                              title: const Text('Server'),
+                              subtitle: Text('${widget.session.address}'),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: _changeServer,
+                            ),
                           ListTile(
                             contentPadding: EdgeInsets.zero,
-                            leading: const Icon(Icons.dns_outlined),
-                            title: const Text('Server'),
-                            subtitle: Text('${widget.session.address}'),
+                            leading: const Icon(Icons.auto_awesome_outlined),
+                            title: const Text('AI activity'),
+                            subtitle: const Text(
+                              'Progress of search indexing and suggestions',
+                            ),
                             trailing: const Icon(Icons.chevron_right),
-                            onTap: _changeServer,
-                          ),
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.auto_awesome_outlined),
-                          title: const Text('AI activity'),
-                          subtitle: const Text(
-                            'Progress of search indexing and suggestions',
-                          ),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute<void>(
-                              builder: (_) => JobsPage(
-                                store: widget.store,
-                                admin: widget.session.admin,
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute<void>(
+                                builder: (_) => JobsPage(
+                                  store: widget.store,
+                                  admin: widget.session.admin,
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.open_in_browser),
-                          title: const Text('More on the site'),
-                          subtitle: const Text(
-                            'API keys, and for admins the server’s own '
-                            'settings and users',
-                          ),
-                          onTap: () => openSite(
-                            context,
-                            widget.session,
-                            path: '/settings',
-                          ),
-                        ),
-                        if (_server case final server?)
-                          ..._own(server)
-                        else if (_loadError case final error?) ...[
-                          const SizedBox(height: 16),
-                          _problem('Couldn’t load your settings: $error'),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: OutlinedButton(
-                              onPressed: _load,
-                              child: const Text('Retry'),
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.open_in_browser),
+                            title: const Text('More on the site'),
+                            subtitle: const Text(
+                              'API keys, and for admins the server’s own '
+                              'settings and users',
+                            ),
+                            onTap: () => openSite(
+                              context,
+                              widget.session,
+                              path: '/settings',
                             ),
                           ),
-                        ] else
-                          const Padding(
-                            padding: EdgeInsets.all(32),
-                            child: Center(child: CircularProgressIndicator()),
-                          ),
-                      ],
+                          if (_server case final server?)
+                            ..._own(server)
+                          else if (_loadError case final error?) ...[
+                            const SizedBox(height: 16),
+                            _problem('Couldn’t load your settings: $error'),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: OutlinedButton(
+                                onPressed: _load,
+                                child: const Text('Retry'),
+                              ),
+                            ),
+                          ] else
+                            const Padding(
+                              padding: EdgeInsets.all(32),
+                              child: Center(child: CircularProgressIndicator()),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),

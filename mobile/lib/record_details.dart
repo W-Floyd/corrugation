@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'commands.dart';
 import 'inventory.dart';
 import 'new_photo.dart';
 import 'photo.dart';
@@ -29,12 +30,22 @@ Future<Query?> showRecordDetails(
   Suggestion? suggestion,
   required void Function(RecordAction) onAction,
 }) {
-  final details = _Details(
+  Widget details(
+    BuildContext context, {
+    bool photos = true,
+    double inset = 0,
+  }) => RecordDetails(
     record: record,
     inventory: inventory,
     api: api,
     suggestion: suggestion,
-    onAction: onAction,
+    onAction: (action) {
+      Navigator.pop(context);
+      onAction(action);
+    },
+    onOpen: (link) => Navigator.pop(context, link),
+    strip: photos,
+    inset: inset,
   );
   return MediaQuery.sizeOf(context).width < _wide
       ? showModalBottomSheet<Query>(
@@ -42,13 +53,13 @@ Future<Query?> showRecordDetails(
           showDragHandle: true,
           isScrollControlled: true,
           useSafeArea: true,
-          builder: (_) => details,
+          builder: details,
         )
       : showDialog<Query>(
           context: context,
           builder: (_) => Dialog(
             clipBehavior: Clip.antiAlias,
-            child: _DialogDetails(details),
+            child: _DialogDetails(record: record, api: api, details: details),
           ),
         );
 }
@@ -56,7 +67,7 @@ Future<Query?> showRecordDetails(
 /// Where a sheet at the bottom edge stops making sense.
 const _wide = 720.0;
 
-void _openPhoto(BuildContext context, Api api, List<int> photos, int first) =>
+void openPhotos(BuildContext context, Api api, List<int> photos, int first) =>
     Navigator.push(
       context,
       MaterialPageRoute<void>(
@@ -65,29 +76,27 @@ void _openPhoto(BuildContext context, Api api, List<int> photos, int first) =>
     );
 
 /// The details beside a large photo, if there is one.
-class _DialogDetails extends StatefulWidget {
-  const _DialogDetails(this.details);
+class _DialogDetails extends StatelessWidget {
+  const _DialogDetails({
+    required this.record,
+    required this.api,
+    required this.details,
+  });
 
-  final _Details details;
-
-  @override
-  State<_DialogDetails> createState() => _DialogDetailsState();
-}
-
-class _DialogDetailsState extends State<_DialogDetails> {
-  int _shown = 0;
+  final Record record;
+  final Api api;
+  final Widget Function(BuildContext, {bool photos, double inset}) details;
 
   @override
   Widget build(BuildContext context) {
-    final photos = widget.details.record.photos;
     final window = MediaQuery.sizeOf(context);
     // The window may have been narrowed since.
-    final beside = photos.isNotEmpty && window.width >= _wide;
+    final beside = record.photos.isNotEmpty && window.width >= _wide;
     final details = Stack(
       children: [
         Padding(
           padding: const EdgeInsets.only(top: 20),
-          child: widget.details.copyWith(photos: !beside, inset: 40),
+          child: this.details(context, photos: !beside, inset: 40),
         ),
         const Positioned(top: 8, right: 8, child: CloseButton()),
       ],
@@ -104,15 +113,34 @@ class _DialogDetailsState extends State<_DialogDetails> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(flex: 3, child: _photos(context, photos)),
+          Expanded(flex: 3, child: _LargePhotos(api, record.photos)),
           Expanded(flex: 2, child: details),
         ],
       ),
     );
   }
+}
 
-  Widget _photos(BuildContext context, List<int> photos) {
-    final api = widget.details.api;
+/// One photo, large, over the others to choose from.
+class _LargePhotos extends StatefulWidget {
+  const _LargePhotos(this.api, this.photos);
+
+  final Api api;
+  final List<int> photos;
+
+  @override
+  State<_LargePhotos> createState() => _LargePhotosState();
+}
+
+class _LargePhotosState extends State<_LargePhotos> {
+  int _chosen = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final api = widget.api;
+    final photos = widget.photos;
+    // There may be fewer than when it was chosen.
+    final shown = _chosen.clamp(0, photos.length - 1);
     final colors = Theme.of(context).colorScheme;
     return ColoredBox(
       color: colors.surfaceContainerLowest,
@@ -122,9 +150,9 @@ class _DialogDetailsState extends State<_DialogDetails> {
             child: Tooltip(
               message: 'View full size',
               child: InkWell(
-                onTap: () => _openPhoto(context, api, photos, _shown),
+                onTap: () => openPhotos(context, api, photos, shown),
                 child: SizedBox.expand(
-                  child: Photo(api, photos[_shown], fit: BoxFit.contain),
+                  child: Photo(api, photos[shown], fit: BoxFit.contain),
                 ),
               ),
             ),
@@ -139,13 +167,13 @@ class _DialogDetailsState extends State<_DialogDetails> {
                 separatorBuilder: (_, _) => const SizedBox(width: 8),
                 itemBuilder: (_, i) => Semantics(
                   label: 'Photo ${i + 1}',
-                  selected: i == _shown,
+                  selected: i == shown,
                   child: InkWell(
-                    onTap: () => setState(() => _shown = i),
+                    onTap: () => setState(() => _chosen = i),
                     child: Container(
                       width: 72,
                       foregroundDecoration: BoxDecoration(
-                        border: i == _shown
+                        border: i == shown
                             ? Border.all(color: colors.primary, width: 3)
                             : null,
                       ),
@@ -161,15 +189,19 @@ class _DialogDetailsState extends State<_DialogDetails> {
   }
 }
 
-class _Details extends StatelessWidget {
-  const _Details({
+/// Everything about [record], and what can be done to it.
+class RecordDetails extends StatelessWidget {
+  const RecordDetails({
+    super.key,
     required this.record,
     required this.inventory,
     required this.api,
     required this.suggestion,
     required this.onAction,
-    this.photos = true,
+    required this.onOpen,
+    this.strip = true,
     this.inset = 0,
+    this.contents = true,
   });
 
   final Record record;
@@ -177,20 +209,18 @@ class _Details extends StatelessWidget {
   final Api api;
   final Suggestion? suggestion;
   final void Function(RecordAction) onAction;
-  final bool photos;
+
+  /// Follows a link. Null when the record is already showing in its place.
+  final void Function(Query)? onOpen;
+
+  /// Whether to show its photos, in a strip.
+  final bool strip;
+
+  /// Whether to list what is inside.
+  final bool contents;
 
   /// Kept clear of the name, for a close button.
   final double inset;
-
-  _Details copyWith({required bool photos, required double inset}) => _Details(
-    record: record,
-    inventory: inventory,
-    api: api,
-    suggestion: suggestion,
-    onAction: onAction,
-    photos: photos,
-    inset: inset,
-  );
 
   @override
   Widget build(BuildContext context) {
@@ -207,15 +237,18 @@ class _Details extends StatelessWidget {
       fontStyle: FontStyle.italic,
       color: theme.colorScheme.onSurfaceVariant,
     );
-    Widget action(RecordAction action, IconData icon, String label) =>
-        ActionChip(
-          avatar: Icon(icon),
-          label: Text(label),
-          onPressed: () {
-            Navigator.pop(context);
-            onAction(action);
-          },
-        );
+    final onOpen = this.onOpen;
+    Widget action(
+      RecordAction action,
+      IconData icon,
+      String label, [
+      String? key,
+    ]) => ActionChip(
+      avatar: Icon(icon),
+      label: Text(label),
+      tooltip: key == null || !hasKeyboard ? null : 'Key: $key',
+      onPressed: () => onAction(action),
+    );
     return ConstrainedBox(
       constraints: BoxConstraints(
         maxHeight: MediaQuery.sizeOf(context).height * 0.85,
@@ -251,7 +284,7 @@ class _Details extends StatelessWidget {
               padding: const EdgeInsets.only(top: 12),
               child: SelectableText(record.description!.trim()),
             ),
-          if (photos && record.photos.isNotEmpty)
+          if (strip && record.photos.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: SizedBox(
@@ -265,7 +298,7 @@ class _Details extends StatelessWidget {
                     child: SizedBox(
                       width: 200,
                       child: InkWell(
-                        onTap: () => _openPhoto(context, api, record.photos, i),
+                        onTap: () => openPhotos(context, api, record.photos, i),
                         child: Photo(api, record.photos[i]),
                       ),
                     ),
@@ -280,50 +313,64 @@ class _Details extends StatelessWidget {
               runSpacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                FilledButton.icon(
-                  onPressed: () =>
-                      Navigator.pop(context, inventory.linkTo(record)),
-                  icon: Icon(
-                    children.isEmpty ? Icons.my_location : Icons.folder_open,
+                if (onOpen != null)
+                  FilledButton.icon(
+                    onPressed: () => onOpen(inventory.linkTo(record)),
+                    icon: Icon(
+                      children.isEmpty ? Icons.my_location : Icons.folder_open,
+                    ),
+                    label: Text(children.isEmpty ? 'Show in place' : 'Open'),
                   ),
-                  label: Text(children.isEmpty ? 'Show in place' : 'Open'),
-                ),
                 if (canFindByCamera)
                   action(
                     RecordAction.find,
                     Icons.view_in_ar,
                     'Find with camera',
                   ),
-                action(RecordAction.edit, Icons.edit_outlined, 'Edit'),
+                action(RecordAction.edit, Icons.edit_outlined, 'Edit', 'E'),
                 action(
                   RecordAction.move,
                   Icons.drive_file_move_outline,
                   'Move',
+                  'M',
                 ),
                 if (canTakePhoto) ...[
                   action(
                     RecordAction.addPhoto,
                     Icons.add_a_photo_outlined,
                     'Add photo',
+                    'P',
                   ),
                   action(
                     RecordAction.photoInside,
                     Icons.photo_camera_outlined,
                     'Photo of new item inside',
+                    'Shift+C',
                   ),
                 ],
-                action(RecordAction.addInside, Icons.add, 'New item inside'),
+                action(
+                  RecordAction.addInside,
+                  Icons.add,
+                  'New item inside',
+                  'Shift+N',
+                ),
                 if (record.photos.isNotEmpty)
                   action(
                     RecordAction.similar,
                     Icons.image_search,
                     'Find similar',
+                    'Shift+S',
                   ),
-                action(RecordAction.delete, Icons.delete_outline, 'Delete'),
+                action(
+                  RecordAction.delete,
+                  Icons.delete_outline,
+                  'Delete',
+                  'D',
+                ),
               ],
             ),
           ),
-          if (children.isNotEmpty) ...[
+          if (contents && children.isNotEmpty) ...[
             Text('Contains', style: theme.textTheme.titleSmall),
             for (final c in children)
               ListTile(
@@ -336,11 +383,36 @@ class _Details extends StatelessWidget {
                 ),
                 title: Text(c.name),
                 subtitle: recordFacts(c).isEmpty ? null : Text(recordFacts(c)),
-                onTap: () => Navigator.pop(context, inventory.linkTo(c)),
+                onTap: onOpen == null
+                    ? null
+                    : () => onOpen(inventory.linkTo(c)),
               ),
           ],
         ],
       ),
     );
   }
+}
+
+/// [details] under its photos, for beside a list.
+class DetailsPane extends StatelessWidget {
+  const DetailsPane({super.key, required this.details});
+
+  /// Without its own strip of photos.
+  final RecordDetails details;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (details.record.photos.isNotEmpty)
+        Expanded(child: _LargePhotos(details.api, details.record.photos)),
+      Expanded(
+        child: Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: Align(alignment: Alignment.topLeft, child: details),
+        ),
+      ),
+    ],
+  );
 }

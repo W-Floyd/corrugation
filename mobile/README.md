@@ -5,6 +5,10 @@ searches, edits, and takes photos natively. **Settings** has your own settings a
 server's AI jobs. API keys and what only admins can change open the existing site: in a webview on
 phones, as a page on the web.
 
+From 1000 pixels wide, details show beside the list. Everything works from the keyboard, with the
+existing site's keys: arrows and Enter to get around, `/` to search, and `?` or Ctrl/⌘+K for all the
+rest and to jump to an item. A key is defined once, as a `Command` in `home_page.dart`.
+
 On Android it also has **Find**, a camera view that names labelled boxes and rings the ones holding
 the item you search for, however deeply nested. An item's **Find with camera** starts it there.
 

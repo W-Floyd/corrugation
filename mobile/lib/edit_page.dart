@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'api.dart';
+import 'commands.dart';
 import 'discard.dart';
 import 'inventory.dart';
 import 'new_photo.dart';
@@ -83,6 +84,8 @@ class _EditPageState extends State<EditPage> {
 
   bool get _refTaken =>
       widget.store.inventory?.refTaken(_ref.text, except: _record?.id) ?? false;
+
+  bool get _canSave => !_saving && !_refTaken;
 
   @override
   void initState() {
@@ -221,6 +224,26 @@ class _EditPageState extends State<EditPage> {
     if (await confirmDiscard(context) && mounted) Navigator.pop(context);
   }
 
+  /// Enter in a one-line field saves. A touch keyboard's goes to the next field instead.
+  KeyEventResult _onKey(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.enter ||
+        !hasKeyboard) {
+      return KeyEventResult.ignored;
+    }
+    // Not on a button, nor where it starts a new line or accepts what an input method suggests.
+    final text = FocusManager.instance.primaryFocus?.context
+        ?.findAncestorStateOfType<EditableTextState>();
+    if (text == null ||
+        text.widget.maxLines != 1 ||
+        text.textEditingValue.composing.isValid ||
+        HardwareKeyboard.instance.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+    if (_canSave) _save();
+    return KeyEventResult.handled;
+  }
+
   static final _number = RegExp(r'^\d+$');
 
   /// Something odd about the name, for boxes named by their number.
@@ -248,149 +271,161 @@ class _EditPageState extends State<EditPage> {
       onPopInvokedWithResult: (popped, _) {
         if (!popped) _onBack();
       },
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(_record == null ? 'New item' : 'Edit ${_record.name}'),
-          actions: [
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: FilledButton(
-                onPressed: _saving || _refTaken ? null : _save,
-                child: Text(_saving ? 'Saving…' : 'Save'),
+      child: SaveKeys(
+        onSave: _canSave ? _save : null,
+        child: Scaffold(
+          appBar: AppBar(
+            title: Text(_record == null ? 'New item' : 'Edit ${_record.name}'),
+            actions: [
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: FilledButton(
+                  onPressed: _canSave ? _save : null,
+                  child: Text(_saving ? 'Saving…' : 'Save'),
+                ),
               ),
-            ),
-          ],
-          bottom: _saving
-              ? const PreferredSize(
-                  preferredSize: Size.fromHeight(4),
-                  child: LinearProgressIndicator(),
-                )
-              : null,
-        ),
-        body: AbsorbPointer(
-          absorbing: _saving,
-          child: SafeArea(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 640),
-                child: ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    if (_error != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 16),
-                        child: Text(
-                          _error!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                      ),
-                    if (_record == null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 16),
-                        child: Text(
-                          'In ${pathOf([
-                            if (parent != null) ...[...inventory!.containersOf(parent.id), parent],
-                          ])}',
-                        ),
-                      ),
-                    if (_photos.isNotEmpty || _added.isNotEmpty) _photoStrip(),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
+            ],
+            bottom: _saving
+                ? const PreferredSize(
+                    preferredSize: Size.fromHeight(4),
+                    child: LinearProgressIndicator(),
+                  )
+                : null,
+          ),
+          body: Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onKeyEvent: _onKey,
+            child: AbsorbPointer(
+              absorbing: _saving,
+              child: SafeArea(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 640),
+                    child: ListView(
+                      padding: const EdgeInsets.all(16),
                       children: [
-                        if (canTakePhoto)
-                          OutlinedButton.icon(
-                            onPressed: () =>
-                                _addPhotos(() async => [?await takePhoto()]),
-                            icon: const Icon(Icons.photo_camera_outlined),
-                            label: const Text('Take photo'),
+                        if (_error != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 16),
+                            child: Text(
+                              _error!,
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
                           ),
-                        OutlinedButton.icon(
-                          onPressed: () => _addPhotos(choosePhotos),
-                          icon: const Icon(Icons.photo_library_outlined),
-                          label: const Text('Choose photos'),
+                        if (_record == null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 16),
+                            child: Text(
+                              'In ${pathOf([
+                                if (parent != null) ...[...inventory!.containersOf(parent.id), parent],
+                              ])}',
+                            ),
+                          ),
+                        if (_photos.isNotEmpty || _added.isNotEmpty)
+                          _photoStrip(),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            if (canTakePhoto)
+                              OutlinedButton.icon(
+                                onPressed: () => _addPhotos(
+                                  () async => [?await takePhoto()],
+                                ),
+                                icon: const Icon(Icons.photo_camera_outlined),
+                                label: const Text('Take photo'),
+                              ),
+                            OutlinedButton.icon(
+                              onPressed: () => _addPhotos(choosePhotos),
+                              icon: const Icon(Icons.photo_library_outlined),
+                              label: const Text('Choose photos'),
+                            ),
+                            if (hasPhoto)
+                              OutlinedButton.icon(
+                                onPressed: _suggesting || _awaited != null
+                                    ? null
+                                    : _suggest,
+                                icon: const Icon(Icons.auto_awesome_outlined),
+                                label: const Text('Suggest with AI'),
+                              ),
+                          ],
                         ),
-                        if (hasPhoto)
-                          OutlinedButton.icon(
-                            onPressed: _suggesting || _awaited != null
-                                ? null
-                                : _suggest,
-                            icon: const Icon(Icons.auto_awesome_outlined),
-                            label: const Text('Suggest with AI'),
+                        ..._suggestions(),
+                        const SizedBox(height: 16),
+                        TextField(
+                          controller: _title,
+                          autofocus:
+                              hasKeyboard ||
+                              (_record == null && widget.photos.isEmpty),
+                          textInputAction: TextInputAction.next,
+                          textCapitalization: TextCapitalization.sentences,
+                          decoration: InputDecoration(
+                            labelText: 'Name',
+                            helperText: _nameWarning,
+                            border: const OutlineInputBorder(),
                           ),
+                        ),
+                        const SizedBox(height: 16),
+                        TextField(
+                          controller: _ref,
+                          autocorrect: false,
+                          textInputAction: TextInputAction.next,
+                          decoration: InputDecoration(
+                            labelText: 'Reference number',
+                            helperText: _record == null && _added.isNotEmpty
+                                ? 'If blank, a code in the photos is used'
+                                : null,
+                            errorText: _refTaken ? 'Already in use' : null,
+                            suffixIcon: _ref.text.isEmpty && _nextRef != null
+                                ? TextButton(
+                                    onPressed: () => _ref.text = '$_nextRef',
+                                    child: Text('Use $_nextRef'),
+                                  )
+                                : null,
+                            border: const OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        TextField(
+                          controller: _quantity,
+                          keyboardType: TextInputType.number,
+                          textInputAction: TextInputAction.next,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                            LengthLimitingTextInputFormatter(9),
+                          ],
+                          decoration: const InputDecoration(
+                            labelText: 'Quantity',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        TextField(
+                          controller: _description,
+                          minLines: 3,
+                          maxLines: null,
+                          textCapitalization: TextCapitalization.sentences,
+                          decoration: const InputDecoration(
+                            labelText: 'Description',
+                            alignLabelWithHint: true,
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Include its AI suggestion in searches',
+                          ),
+                          value: !_unsuggested,
+                          onChanged: (on) => setState(() => _unsuggested = !on),
+                        ),
                       ],
                     ),
-                    ..._suggestions(),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: _title,
-                      autofocus: _record == null && widget.photos.isEmpty,
-                      textInputAction: TextInputAction.next,
-                      textCapitalization: TextCapitalization.sentences,
-                      decoration: InputDecoration(
-                        labelText: 'Name',
-                        helperText: _nameWarning,
-                        border: const OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: _ref,
-                      autocorrect: false,
-                      textInputAction: TextInputAction.next,
-                      decoration: InputDecoration(
-                        labelText: 'Reference number',
-                        helperText: _record == null && _added.isNotEmpty
-                            ? 'If blank, a code in the photos is used'
-                            : null,
-                        errorText: _refTaken ? 'Already in use' : null,
-                        suffixIcon: _ref.text.isEmpty && _nextRef != null
-                            ? TextButton(
-                                onPressed: () => _ref.text = '$_nextRef',
-                                child: Text('Use $_nextRef'),
-                              )
-                            : null,
-                        border: const OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: _quantity,
-                      keyboardType: TextInputType.number,
-                      textInputAction: TextInputAction.next,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(9),
-                      ],
-                      decoration: const InputDecoration(
-                        labelText: 'Quantity',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: _description,
-                      minLines: 3,
-                      maxLines: null,
-                      textCapitalization: TextCapitalization.sentences,
-                      decoration: const InputDecoration(
-                        labelText: 'Description',
-                        alignLabelWithHint: true,
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text(
-                        'Include its AI suggestion in searches',
-                      ),
-                      value: !_unsuggested,
-                      onChanged: (on) => setState(() => _unsuggested = !on),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),

@@ -70,7 +70,8 @@ void main() {
   }
 
   Future<void> details(WidgetTester tester, String name) async {
-    await tester.longPress(find.text(name));
+    // Before its details, where those are beside the list.
+    await tester.longPress(find.text(name).first);
     await tester.pumpAndSettle();
   }
 
@@ -492,9 +493,11 @@ void main() {
 
   for (final (width, photos, dialog, large) in [
     (400.0, 2, false, false),
-    (1200.0, 0, true, false),
-    (1200.0, 1, true, true),
-    (1200.0, 2, true, true),
+    (900.0, 0, true, false),
+    (900.0, 1, true, true),
+    (900.0, 2, true, true),
+    (1200.0, 0, false, false),
+    (1200.0, 2, false, true),
   ]) {
     testWidgets('details $width wide with $photos photos', (tester) async {
       tester.view.physicalSize = Size(width, 700);
@@ -513,10 +516,10 @@ void main() {
         large ? findsOneWidget : findsNothing,
       );
       expect(find.text('Edit'), findsOneWidget);
-      // Narrowing the window mustn't break an open one.
+      // Narrowing the window mustn't break an open one. Those beside the list give way to it.
       tester.view.physicalSize = const Size(400, 700);
       await tester.pumpAndSettle();
-      expect(find.text('Edit'), findsOneWidget);
+      expect(find.text('Edit'), width < 1000 ? findsOneWidget : findsNothing);
       expect(tester.takeException(), isNull);
     });
   }
