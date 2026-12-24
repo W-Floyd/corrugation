@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' show Size;
 
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
 import 'inventory.dart';
+import 'label_list.dart';
 
 class UnauthorizedException implements Exception {
   @override
@@ -88,6 +90,35 @@ class Suggestion {
   final String title;
   final String description;
   final int? quantity;
+}
+
+/// The sheet labels are printed on. Sizes are in points.
+class LabelSheet {
+  LabelSheet.fromJson(Map<String, dynamic> json)
+    : columns = json['columns'] as int,
+      rows = json['rows'] as int,
+      byColumn = json['byColumn'] as bool,
+      label = _size(json, 'label'),
+      page = _size(json, 'page');
+
+  static Size _size(Map<String, dynamic> json, String of) => Size(
+    (json['${of}Width'] as num).toDouble(),
+    (json['${of}Height'] as num).toDouble(),
+  );
+
+  final int columns;
+  final int rows;
+
+  /// Labels run down each column in turn, not along each row.
+  final bool byColumn;
+  final Size label;
+  final Size page;
+
+  int get cells => columns * rows;
+
+  /// The number, from 1, of the cell at a place counted from 0.
+  int cell(int column, int row) =>
+      1 + (byColumn ? column * rows + row : row * columns + column);
 }
 
 class Api {
@@ -235,6 +266,34 @@ class Api {
   }) async => Suggestion.fromJson(
     _object(await _upload('/api/suggest', photo, name, type: type)),
   );
+
+  Future<LabelSheet> labelSheet() async =>
+      LabelSheet.fromJson(_object(await _get('/api/labels/sheet')));
+
+  /// The warnings are of what may not print or scan well.
+  Future<({Uint8List pdf, List<String> warnings})> renderLabels(
+    List<Label> labels, {
+    required String site,
+    int repeat = 1,
+    Set<int> skip = const {},
+    bool outline = false,
+  }) async {
+    final body = _object(
+      await _send('POST', '/api/labels', {
+        'site': site,
+        'labels': [
+          for (final l in labels) {'code': l.code, 'text': ?l.text},
+        ],
+        'repeat': repeat,
+        'skip': skip.join(','),
+        'outline': outline,
+      }),
+    );
+    return (
+      pdf: base64Decode(body['pdf'] as String),
+      warnings: (body['warnings'] as List).cast<String>(),
+    );
+  }
 
   /// Whether a Corrugation server is at [address]. It isn't sent the token.
   Future<bool> answersAt(Uri address) async {

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:pdf/pdf.dart';
+import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -65,6 +67,15 @@ Future<String?> readToken(Uri server) =>
 Future<void> writeToken(Uri server, String? token) => token == null
     ? SharedPreferencesAsync().remove(_key(server))
     : SharedPreferencesAsync().setString(_key(server), token);
+
+/// Hands a PDF with pages of [size], in points, to the system's print dialog.
+Future<void> printPdf(Uint8List pdf, String name, {required Size size}) =>
+    Printing.layoutPdf(
+      name: name,
+      format: PdfPageFormat(size.width, size.height),
+      dynamicLayout: false,
+      onLayout: (_) => pdf,
+    );
 
 /// Has the browser ask before leaving the page.
 void warnOnLeaving(bool warn) {}

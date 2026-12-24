@@ -61,9 +61,10 @@ See [`src/stores/toasts.ts`](src/stores/toasts.ts) for the complete implementati
 | `/login` | LoginView | N/A | Trigger OIDC flow |
 | `/callback` | CallbackView | N/A | OAuth2 code/callback handler |
 | `/settings` | SettingsView | If auth enabled | App settings |
+| `/labels` | LabelsView | If auth enabled | Label sheets as PDF; `?r=` offers a container's items |
 | `/` (fallback) | RecordsView | If auth enabled | Main record browser |
 
-Named routes are defined in `src/router/index.ts`. `App.vue` is a thin shell that switches between LoginView, CallbackView, SettingsView, and RecordsView based on `route.name`. RecordsView is rendered for any route not matched by the named routes (the `v-else` branch).
+Named routes are defined in `src/router/index.ts`. `App.vue` is a thin shell that switches between LoginView, CallbackView, SettingsView, LabelsView, and RecordsView based on `route.name`. RecordsView is rendered for any route not matched by the named routes (the `v-else` branch).
 
 ## API Client
 

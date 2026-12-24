@@ -119,6 +119,22 @@ class FakeServer {
         return json(records, recordsStatus);
       case '/api/embeddings/search-progress':
         return json(progress);
+      case '/api/labels/sheet':
+        return json({
+          'columns': 3,
+          'rows': 10,
+          'byColumn': true,
+          'labelWidth': 189,
+          'labelHeight': 72,
+          'pageWidth': 612,
+          'pageHeight': 792,
+        });
+      case '/api/labels':
+        return json({
+          'pdf': 'JVBERi0=',
+          'sheets': 1,
+          'warnings': ['CZM1: may not scan'],
+        });
       case '/api/me':
         return json({'username': 'me'});
       case '/api/auth/config':

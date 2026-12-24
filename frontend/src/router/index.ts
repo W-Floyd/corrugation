@@ -22,6 +22,11 @@ const router = createRouter({
       component: () => import("../views/SettingsView.vue"),
     },
     {
+      path: "/labels",
+      name: "labels",
+      component: () => import("../views/LabelsView.vue"),
+    },
+    {
       path: "/:pathMatch(.*)*",
       name: "records",
       component: () => import("../views/RecordsView.vue"),

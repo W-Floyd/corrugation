@@ -562,6 +562,18 @@ watch(
             "
           />
           <router-link
+            :to="{
+              path: '/labels',
+              query: recordsStore.currentRecord
+                ? { r: recordsStore.currentRecord }
+                : {},
+            }"
+            class="flex shrink-0 items-center gap-1 rounded-lg bg-gray-100 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
+            title="Print labels"
+          >
+            Labels
+          </router-link>
+          <router-link
             to="/settings"
             class="flex shrink-0 items-center gap-1 rounded-lg bg-gray-100 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
             title="Settings"

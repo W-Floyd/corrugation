@@ -7,6 +7,7 @@ import 'api.dart';
 import 'app_router.dart';
 import 'finder_page.dart';
 import 'inventory.dart';
+import 'labels_page.dart';
 import 'place.dart';
 import 'platform.dart';
 import 'new_photo.dart';
@@ -188,6 +189,21 @@ class _HomePageState extends State<HomePage> {
   Future<void> _openSite(Query query, {String path = '/'}) =>
       openSite(context, widget.session, query: query, path: path);
 
+  void _printLabels(Place place) {
+    _textFocus.unfocus();
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => LabelsPage(
+          store: _store,
+          // Never the LAN address, which works only at home.
+          site: widget.settings.labelSite ?? widget.settings.server,
+          container: place.container,
+        ),
+      ),
+    );
+  }
+
   Future<void> _find() async {
     _textFocus.unfocus();
     final link = await Navigator.push<Query>(
@@ -307,6 +323,11 @@ class _HomePageState extends State<HomePage> {
         onPressed: () =>
             _openSite(place.id == 0 ? const {} : {'r': '${place.id}'}),
         child: const Text('Open on the site'),
+      ),
+      MenuItemButton(
+        leadingIcon: const Icon(Icons.qr_code_2),
+        onPressed: _store.inventory == null ? null : () => _printLabels(place),
+        child: const Text('Print labels'),
       ),
       MenuItemButton(
         leadingIcon: const Icon(Icons.tune),

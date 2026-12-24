@@ -154,7 +154,7 @@ int compareRecords(Record a, Record b) {
     final p = x?.trim() ?? '';
     final q = y?.trim() ?? '';
     if (p.isEmpty != q.isEmpty) return p.isEmpty ? 1 : -1;
-    final c = _compareNatural(p, q);
+    final c = compareNatural(p, q);
     if (c != 0) return c;
   }
   return a.id.compareTo(b.id);
@@ -163,7 +163,7 @@ int compareRecords(Record a, Record b) {
 final _chunks = RegExp(r'\d+|\D+');
 
 /// Ignores case and orders numbers by value: "Box 9" before "box 10".
-int _compareNatural(String a, String b) {
+int compareNatural(String a, String b) {
   final x = _chunks.allMatches(a.toLowerCase()).map((m) => m[0]!).toList();
   final y = _chunks.allMatches(b.toLowerCase()).map((m) => m[0]!).toList();
   for (var i = 0; i < x.length && i < y.length; i++) {

@@ -1,0 +1,80 @@
+# 8.5x11in sheet, 3x10 grid of 2-5/8x1in labels (Avery 5160 style).
+# Lengths: in, mm, cm, pt (bare number = pt). Label coordinates are from the label's top-left.
+# Text fills its box: largest size that fits (wrapping at spaces), then `stretch: true`
+# widens glyphs up to max_stretch (1.5x) to span the width and heightens them up to
+# max_stretch_y (1.6x) to fill the height.
+# Data templates: {code} = barcode/QR payload, {text} = human-readable text.
+page:
+  width: 8.5in
+  height: 11in
+
+grid:
+  columns: 3
+  rows: 10
+  label_width: 2.625in
+  label_height: 1in
+  corner_radius: 0.1in
+  column_gap: 3mm
+  row_gap: 0
+  fill: columns # order labels top to bottom, then next column (default: rows, left to right)
+  # Grid is centred unless margin_left / margin_top are set.
+  # offset_x / offset_y shift everything to calibrate for your printer.
+
+label:
+  # | QR 1in | side text | barcode + text above/below | side text |
+  # Every text box is its panel inset by the same 0.05in padding; the barcode is inset
+  # to the text width and keeps the same 0.05in gap to the text above and below.
+  - type: qr
+    x: 0in
+    y: 0in
+    w: 1in
+    h: 1in
+    padding: 0.06in # keeps modules clear of the 0.1in corner fillet
+    data: "https://corrugation.notmy.space/?l={code}" # URL template; keep it short, fewer chars = bigger QR modules
+
+  - type: text # reads top to bottom
+    x: 1in
+    y: 0in
+    w: 0.3225in
+    h: 1in
+    padding: 0.05in
+    rotate: 90
+    stretch: true
+    data: "{text}"
+
+  - type: text # upside down
+    x: 1.3225in
+    y: 0in
+    w: 0.98in
+    h: 0.35in
+    padding: 0.05in
+    rotate: 180
+    stretch: true
+    data: "{text}"
+
+  - type: barcode
+    x: 1.3725in
+    y: 0.35in
+    w: 0.88in
+    h: 0.3in
+    quiet_modules: 0 # neighbouring panels are blank, so the box edge is the quiet zone
+    data: "{code}"
+
+  - type: text
+    x: 1.3225in
+    y: 0.65in
+    w: 0.98in
+    h: 0.35in
+    padding: 0.05in
+    stretch: true
+    data: "{text}"
+
+  - type: text # reads bottom to top
+    x: 2.3025in
+    y: 0in
+    w: 0.3225in
+    h: 1in
+    padding: 0.05in
+    rotate: 270
+    stretch: true
+    data: "{text}"

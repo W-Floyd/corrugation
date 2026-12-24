@@ -16,6 +16,9 @@ flutter build apk --release  # signed with the debug key for now
 First run asks for the server address. If the printed labels use another address (say the app talks
 to the LAN IP), enter that one too: QR codes for any other site are ignored.
 
+**Print labels**, in the menu, makes sheets of QR labels for new boxes or for what is in a container.
+The server draws them (`backend/labels`), so the existing site's Labels page prints the same.
+
 On Android, settings also take a Wi-Fi name and the server's address there, used only on that Wi-Fi
 and while the server answers at it. Android ties reading the name to precise location permission.
 The name is no proof of the network: with a plain-http address, one faking it could steal the

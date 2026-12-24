@@ -1,4 +1,5 @@
 import 'dart:js_interop';
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
@@ -40,6 +41,22 @@ Future<void> writeToken(Uri server, String? token) async {
     web.window.localStorage.setItem(_key, token);
     web.document.cookie = '$_key=$token; path=/; SameSite=Strict';
   }
+}
+
+/// Downloads a PDF. Opening it in a tab, this long after the click, would be blocked as a pop-up.
+Future<void> printPdf(Uint8List pdf, String name, {required Size size}) async {
+  final url = web.URL.createObjectURL(
+    web.Blob([pdf.toJS].toJS, web.BlobPropertyBag(type: 'application/pdf')),
+  );
+  (web.document.createElement('a') as web.HTMLAnchorElement)
+    ..href = url
+    ..download = name
+    ..click();
+  // Not at once: the browser reads it after the click returns.
+  Future.delayed(
+    const Duration(minutes: 1),
+    () => web.URL.revokeObjectURL(url),
+  );
 }
 
 final _ask = ((web.Event e) => e.preventDefault()).toJS;

@@ -76,6 +76,9 @@ func RegisterHandlers(api huma.API) {
 	huma.Register(api, SearchByImageOperation, SearchByImageHandler)
 	huma.Register(api, SearchSimilarToRecordOperation, SearchSimilarToRecordHandler)
 
+	huma.Register(api, GetLabelSheetOperation, GetLabelSheet)
+	huma.Register(api, RenderLabelsOperation, RenderLabels)
+
 	// Ollama endpoints
 	huma.Register(api, ListOllamaModelsOperation, ListOllamaModels)
 	huma.Register(api, PullOllamaModelOperation, PullOllamaModel)

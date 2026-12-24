@@ -114,6 +114,14 @@ export async function withErrorToast<T>(
   }
 }
 
+export interface LabelSheet {
+  columns: number;
+  rows: number;
+  byColumn: boolean;
+  labelWidth: number;
+  labelHeight: number;
+}
+
 export type ApiKey = {
   id: number;
   name: string;
@@ -523,6 +531,26 @@ export const api = {
 
   async deleteSuggestionJob(id: number): Promise<void> {
     await apiFetch(`/api/suggestions/jobs/${id}`, { method: "DELETE" });
+  },
+
+  async getLabelSheet(): Promise<LabelSheet> {
+    return (await apiFetch("/api/labels/sheet")).json();
+  },
+
+  /** `pdf` is base64. */
+  async renderLabels(body: {
+    site: string;
+    labels: { code: string; text?: string }[];
+    repeat: number;
+    skip: string;
+    outline: boolean;
+  }): Promise<{ pdf: string; sheets: number; warnings: string[] }> {
+    const response = await apiFetch("/api/labels", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return response.json();
   },
 
   async getArtifactSuggestion(id: number): Promise<{

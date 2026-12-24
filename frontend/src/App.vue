@@ -6,6 +6,7 @@ import { useAuthStore } from "@/stores/auth";
 import ToastContainer from "@/components/ToastContainer.vue";
 import LoginView from "@/views/LoginView.vue";
 import SettingsView from "@/views/SettingsView.vue";
+import LabelsView from "@/views/LabelsView.vue";
 import RecordsView from "@/views/RecordsView.vue";
 
 const routerReady = ref(false);
@@ -49,6 +50,8 @@ watch(() => route.name, maybeConnectWS);
     <RouterView v-else-if="route.name === 'callback'" />
 
     <SettingsView v-else-if="route.name === 'settings'" />
+
+    <LabelsView v-else-if="route.name === 'labels'" />
 
     <RecordsView v-else />
   </template>
