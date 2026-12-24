@@ -1,19 +1,9 @@
 # Corrugation Flutter client
 
-The new UI, for Android and the web so far; iOS, macOS, and Windows are planned. It browses,
-searches, edits, and takes photos natively. **Settings** has your own settings and the progress of the
-server's AI jobs. API keys and what only admins can change open the existing site: in a webview on
-phones, as a page on the web.
+The new UI, for Android and the web, beside the existing site. API keys and what only admins can
+change still open that site.
 
-From 1000 pixels wide, details show beside the list. Everything works from the keyboard, with the
-existing site's keys: arrows and Enter to get around, `/` to search, and `?` or Ctrl/⌘+K for all the
-rest and to jump to an item. A key is defined once, as a `Command` in `home_page.dart`.
-
-With a mouse, drag an item onto another, or onto a name in the path above the list, to move it there.
-Drop photos on an item or its details to add them, or elsewhere to start a new item with them.
-
-On Android it also has **Find**, a camera view that names labelled boxes and rings the ones holding
-the item you search for, however deeply nested. An item's **Find with camera** starts it there.
+## Build
 
 ```bash
 flutter run                  # on a connected phone
@@ -22,73 +12,76 @@ flutter test && flutter analyze
 flutter build apk --release  # signed with the debug key for now
 ```
 
-First run asks for the server address. If the printed labels use another address (say the app talks
-to the LAN IP), enter that one too: QR codes for any other site are ignored.
-
-**Print labels**, in the menu, makes sheets of QR labels for new boxes or for what is in a container.
-The server draws them (`backend/labels`), so the existing site's Labels page prints the same.
-
-On Android, settings also take a Wi-Fi name and the server's address there, used only on that Wi-Fi
-and while the server answers at it. Android ties reading the name to precise location permission.
-The name is no proof of the network: with a plain-http address, one faking it could steal the
-sign-in token.
-
-## Web
-
-The backend serves it at `/app/`, beside the existing site and sharing its sign-in. Build it after
-the existing frontend, whose build empties `dist`:
+The backend serves the web build at `/app/`, sharing the existing site's sign-in. Build it after the
+existing frontend, whose build empties `dist`:
 
 ```bash
 flutter build web --release --base-href /app/ --no-web-resources-cdn
 rm -rf ../dist/app && cp -R build/web ../dist/app
 ```
 
-The Docker image includes it; keep `FLUTTER_VERSION` in the [Dockerfile](../Dockerfile) in step with the
-Flutter you develop with. `flutter run -d chrome` can't reach a server, as the API
-is same-origin only.
+- After adding a plugin, `rm -rf .dart_tool/flutter_build` first, or the web build may leave it out
+  without a word.
+- The Docker image includes the web build. Keep `FLUTTER_VERSION` in the [Dockerfile](../Dockerfile)
+  the same as the Flutter you develop with.
+- `flutter run -d chrome` can't reach a server, as the API is same-origin only.
 
-## How Find works
+## Use
 
-- Labels are QR links, `?l=<reference number>` or `?r=<record ID>`, as printed by `scripts/labels`.
-- `label_tracker.dart` smooths QR positions between decodes. It is a 2D overlay, not world-anchored
-  AR: a label must be readable by the camera to be marked.
-- `LabelCamera.kt` decodes 12 MP frames with ZXing-C++. ML Kit was tried first: on a wall of about
-  30 one-inch labels it read 3, ZXing 27.
-- When looking for one item that has photos, dashed circles mark up to three places that look like it
-  (`LookAlike.kt`). They are guesses: tried on 29 items in clear bags and on shelves, they included
-  the right place for 20, and showed something for about half of those that weren't there. Containers are
-  found by QR only, as they tend to look the same.
-- What is small or far away barely shows in a look at the whole view, but usually as one of its best
-  guesses, so Find looks closer at those, wherever they are, and at each quarter for more guesses.
-  Colours that set the item apart suggest a place too, as the model all but ignores colour.
-  When that only just misses, it focuses there and looks closer still. A lantern about 1/14 as wide
-  as the view, put in 27 places on a Christmas tree, was found in all of them within ten looks; by
-  looks at the whole view alone, in none.
-- That runs DINOv2 (Apache 2.0) on the phone, 0.3 to 0.8 s a look on a Pixel 10 Pro. The build
-  downloads the model, checked by hash.
-- What is out of focus is hard to recognise, and the camera prefers what is behind something small.
-  Tap to focus on something for 10 seconds, and have Find look there.
-- Hold on something to see the items that look like it: a snapshot of what is around the finger goes
-  to the server's search by photo. Zoom in on small things first, so that they fill it.
-- To work from further away, pinch to zoom or print bigger QR codes.
+- **Server address** (Android): asked for on first run. If the printed labels use another address,
+  enter that too: QR codes for any other site are ignored.
+- **Home Wi-Fi** (Android): settings take a Wi-Fi name and the server's address there, used only on
+  that Wi-Fi and while the server answers. Android needs precise location permission to read the
+  name. The name is no proof of the network: with a plain-http address, one faking it could steal
+  the sign-in token.
+- **Find** (Android): a camera view that names labelled boxes and rings the ones holding the item you
+  search for, however deeply nested.
+  - Tap to focus there for 10 seconds, and have Find look there.
+  - Hold on something to search for items that look like it. Zoom in on small things first.
+  - To read labels from further away, pinch to zoom or print bigger QR codes.
+- **Print labels**: QR labels for new boxes, or for what is in a container. The server draws them
+  (`backend/labels`), so the existing site prints the same.
+- **Webcam** (desktop browsers, over https): takes photos wherever a phone would use its camera. Rotate
+  them before use.
+- **Keyboard**: arrows and Enter to get around, `/` to search, `?` or Ctrl/⌘+K for the rest.
+- **Mouse**: drag an item onto another, or onto a name in the path above the list, to move it there.
+  Drop photos on an item to add them, or elsewhere to start a new item.
 
 ## Sign-in
 
-Sign-in opens in the phone's default browser, so passkeys work. The provider (Authentik) must allow
-this redirect URI on the Corrugation client, alongside the site's own:
+On Android, sign-in opens in the default browser, so passkeys work. The provider (Authentik) must
+allow this redirect URI on the Corrugation client, alongside the site's own:
 
     space.notmy.corrugation:/callback
 
-Without it, use "Sign in without the browser", where passkeys don't work. On the web, sign-in is the
-existing site's own.
+Without it, use "Sign in without the browser", where passkeys don't work.
+
+## How Find works
+
+- Labels are QR links, `?l=<reference number>` or `?r=<record ID>`. `LabelCamera.kt` decodes 12 MP
+  frames with ZXing-C++: on a wall of about 30 one-inch labels it read 27, ML Kit 3.
+- `label_tracker.dart` smooths positions between decodes. It is a 2D overlay, not world-anchored AR:
+  a label must be readable by the camera to be marked.
+- For an item with photos, dashed circles mark up to three places that look like it
+  (`LookAlike.kt`). They are guesses: of 29 items in clear bags and on shelves, they included the
+  right place for 20, and showed something for about half of those that weren't there. Containers are
+  found by QR only, as they tend to look the same.
+- Small or far items barely show in a look at the whole view, so Find looks closer at its best
+  guesses, at each quarter, and where colours match, as the model all but ignores colour. After a
+  near miss it focuses there and looks closer still. A lantern 1/14 as wide as the view was found in
+  all 27 places tried within ten looks; by looking at the whole view alone, in none.
+- The model is DINOv2 (Apache 2.0), run on the phone at 0.3 to 0.8 s a look on a Pixel 10 Pro. The
+  build downloads it and checks its hash.
 
 ## Notes
 
 - Links work as on the site: `?r=`, `?l=`, `?i=`, plus `?q=` for a search and `?like=<ID>` for
-  similar items. `place.dart` reads the first three. `?photo=` only works until the page reloads.
+  similar items. `?photo=` only works until the page reloads.
 - Saving uploads photos first and deletes removed ones last, so a failure part-way loses nothing and
   can be retried.
-- `platform_io.dart` and `platform_web.dart` hold everything that differs in a browser.
-- `permission_handler` stays on 12.x: 13 needs Android SDK 37.
+- A key is defined once, as a `Command` in `home_page.dart`. `platform_io.dart` and
+  `platform_web.dart` hold everything that differs in a browser.
+- `permission_handler` stays on 12.x, as 13 needs Android SDK 37; `desktop_drop` on 0.8.x, as 0.9
+  needs a newer Flutter.
 - On plain-http servers the site's own camera and OIDC login don't work (browser secure-context
   rules); Find does.
