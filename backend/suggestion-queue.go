@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -331,11 +332,25 @@ func processArtifactSuggestionJob(artifactID uint, ollamaModel string, ctx conte
 		images = append(images, jpegData)
 	}
 
-	fullPrompt := prompt
-	if len(images) > 1 {
-		fullPrompt += fmt.Sprintf(multiPhotoPromptSuffix, len(images))
+	fitKey := photoFitKey{ollamaModel, numCtx, imageMaxDim}
+	n := len(images)
+	if fit, ok := photosThatFit.Load(fitKey); ok {
+		n = min(n, fit.(int))
 	}
-	suggestions, err := generateItemSuggestions(addr, ollamaModel, fullPrompt, numCtx, images...)
+	var suggestions ItemSuggestions
+	for {
+		fullPrompt := prompt
+		if n > 1 {
+			fullPrompt += fmt.Sprintf(multiPhotoPromptSuffix, n)
+		}
+		suggestions, err = generateItemSuggestions(addr, ollamaModel, fullPrompt, numCtx, images[:n]...)
+		if n > 1 && err != nil && strings.Contains(err.Error(), ollamaContextOverflow) {
+			n--
+			photosThatFit.Store(fitKey, n)
+			continue
+		}
+		break
+	}
 	if err != nil {
 		return err
 	}
@@ -348,9 +363,22 @@ func processArtifactSuggestionJob(artifactID uint, ollamaModel string, ctx conte
 	return saveSuggestionTextEmbedding(targets, suggestions, ctx)
 }
 
-// Six photos show an item from several sides; at the default 512px each costs
-// ~330 qwen2.5vl tokens, so they fit a 4096 context beside the prompt.
+// Upper bound on photos per suggestion; photosThatFit lowers it to what the
+// context holds.
 const maxSuggestionPhotos = 6
+
+// Ollama rejects (HTTP 400) a prompt longer than num_ctx rather than truncating
+// it. A 512px photo costs qwen2.5vl:3b ~1050 tokens, so a 4096 context holds 3.
+const ollamaContextOverflow = "exceeds the available context size"
+
+type photoFitKey struct {
+	model          string
+	numCtx, maxDim int
+}
+
+// photosThatFit remembers, per photoFitKey, the most photos a request held
+// after Ollama rejected more, so later jobs don't repeat the rejection.
+var photosThatFit sync.Map // photoFitKey → int
 
 // suggestionGeneration changes the hash of every prompt, so bumping it marks
 // all stored suggestions stale. Bump it when a change the prompt text doesn't

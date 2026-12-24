@@ -13,6 +13,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,13 +24,14 @@ import (
 type cfgFakeOllama struct {
 	srv *httptest.Server
 
-	mu       sync.Mutex
-	requests []ollamaGenerateRequest
-	pulls    []string
-	tags     []string
-	status   int    // /api/generate status; 0 = 200
-	response string // /api/generate "response" field
-	rawBody  string // if set, sent verbatim instead of the JSON envelope
+	mu        sync.Mutex
+	requests  []ollamaGenerateRequest
+	pulls     []string
+	tags      []string
+	status    int    // /api/generate status; 0 = 200
+	maxImages int    // reject requests with more images, as Ollama does past num_ctx; 0 = no limit
+	response  string // /api/generate "response" field
+	rawBody   string // if set, sent verbatim instead of the JSON envelope
 }
 
 // cfgStartOllama starts a fake Ollama and points the package defaults at it.
@@ -63,6 +65,10 @@ func cfgStartOllama(t *testing.T) *cfgFakeOllama {
 			f.requests = append(f.requests, req)
 			if f.status != 0 {
 				http.Error(w, "boom", f.status)
+				return
+			}
+			if f.maxImages > 0 && len(req.Images) > f.maxImages {
+				http.Error(w, `{"error":"request (4417 tokens) exceeds the available context size (4096 tokens), try increasing it"}`, http.StatusBadRequest)
 				return
 			}
 			if f.rawBody != "" {
@@ -802,5 +808,40 @@ func TestCfgRecordSuggestionUsesAllPhotos(t *testing.T) {
 	}
 	if j := cfgRunJob(t, p2.ID, nil, "", model); j.Status != JobStatusDone || len(f.generateCalls()[2].Images) != 2 {
 		t.Fatalf("attached photos not sent together: %+v", j)
+	}
+
+	// Photos past the context are dropped until the request fits, and the fit is remembered.
+	photosThatFit.Clear()
+	t.Cleanup(photosThatFit.Clear)
+	f.mu.Lock()
+	f.maxImages, f.requests = 2, nil
+	f.mu.Unlock()
+	for _, name := range []string{"first", "second"} {
+		big := cfgMkRecord(t, name, nil)
+		var first Artifact
+		for i := range 4 {
+			a := cfgImageArtifact(t, &big.ID, nil, 4, 4)
+			if i == 0 {
+				first = a
+			}
+		}
+		before := len(f.generateCalls())
+		if j := cfgRunJob(t, first.ID, nil, "", model); j.Status != JobStatusDone {
+			t.Fatalf("%s 4-photo record: %+v", name, j)
+		}
+		var sent []int
+		for _, c := range f.generateCalls()[before:] {
+			sent = append(sent, len(c.Images))
+		}
+		want := []int{4, 3, 2}
+		if name == "second" {
+			want = []int{2}
+		}
+		if !slices.Equal(sent, want) {
+			t.Fatalf("%s 4-photo record: images per request %v, want %v", name, sent, want)
+		}
+		if last := f.generateCalls()[len(f.generateCalls())-1]; !strings.HasSuffix(last.Prompt, fmt.Sprintf(multiPhotoPromptSuffix, 2)) {
+			t.Fatalf("prompt must count the photos actually sent: %q", last.Prompt)
+		}
 	}
 }
