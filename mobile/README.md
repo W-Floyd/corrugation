@@ -60,6 +60,8 @@ is same-origin only.
   downloads the model, checked by hash.
 - What is out of focus is hard to recognise, and the camera prefers what is behind something small.
   Tap to focus on something for 10 seconds, and have Find look there.
+- Hold on something to see the items that look like it: a snapshot of what is around the finger goes
+  to the server's search by photo. Zoom in on small things first, so that they fill it.
 - To work from further away, pinch to zoom or print bigger QR codes.
 
 ## Sign-in

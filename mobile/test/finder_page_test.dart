@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:corrugation/finder_page.dart';
 import 'package:corrugation/place.dart';
 import 'package:corrugation/record_store.dart';
@@ -176,31 +178,85 @@ void main() {
     expect(find.text('#5'), findsNothing);
   });
 
+  /// Pretends there is a camera, and returns what it is told as "method arguments".
+  List<String> fakeCamera(WidgetTester tester) {
+    final told = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
+      call,
+    ) async {
+      if (call.method != 'create') return null;
+      // Ids count up from test to test.
+      final id = (call.arguments as Map)['id'];
+      messenger.setMockMethodCallHandler(
+        MethodChannel('corrugation/label_camera/$id'),
+        (call) async {
+          told.add('${call.method} ${call.arguments}');
+          return call.method == 'snap' ? _pixel : null;
+        },
+      );
+      return 0;
+    });
+    return told;
+  }
+
   testWidgets('focuses where tapped, but not through its own controls', (
     tester,
   ) async {
-    final messenger = tester.binding.defaultBinaryMessenger;
-    final focused = <Object?>[];
-    messenger
-      ..setMockMethodCallHandler(
-        SystemChannels.platform_views,
-        (call) async => call.method == 'create' ? 0 : null,
-      )
-      ..setMockMethodCallHandler(
-        const MethodChannel('corrugation/label_camera/0'),
-        (call) async {
-          if (call.method == 'focus') focused.add(call.arguments);
-          return null;
-        },
-      );
+    final told = fakeCamera(tester);
     await start(tester, 3, camera: true);
     await tester.tapAt(const Offset(200, 450));
     await tester.pump();
-    expect(focused, [
-      [0.25, 0.75],
-    ]);
+    expect(told, ['focus [0.25, 0.75]']);
     await tester.tap(find.widgetWithText(ListTile, 'Iron'));
     await tester.pump(const Duration(seconds: 2));
-    expect(focused, hasLength(1));
+    expect(told, hasLength(1));
+  });
+
+  // The view is 800 x 600, so what is snapped is 270 square.
+  for (final (where, at, want) in [
+    ('in the middle', const Offset(400, 300), [265, 165, 270, 270]),
+    ('at the edge', const Offset(799, 300), [530, 165, 270, 270]),
+  ]) {
+    testWidgets('holding $where searches for what is there', (tester) async {
+      final told = fakeCamera(tester);
+      await start(tester, 4, camera: true);
+      await tester.longPressAt(at);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      final [left, top, width, height] = [
+        for (final n in told.single.substring(6).split(', '))
+          double.parse(n.replaceAll(']', '')),
+      ];
+      expect(
+        [
+          left * 800,
+          top * 600,
+          width * 800,
+          height * 600,
+        ].map((n) => n.round()),
+        want,
+      );
+      expect(server.writes, ['POST /api/search/image <photo>']);
+      expect(find.text('Garage › Tool box'), findsOneWidget);
+      await tap(tester, find.widgetWithText(ListTile, 'Iron'));
+      await tester.pumpAndSettle();
+      expect(opened, {'r': '2', 'i': '3'});
+    });
+  }
+
+  testWidgets('says when a search by holding fails', (tester) async {
+    fakeCamera(tester);
+    server.searchStatus = 500;
+    await start(tester, 4, camera: true);
+    await tester.longPressAt(const Offset(400, 300));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('Search failed: '), findsOneWidget);
   });
 }
+
+/// A PNG.
+final _pixel = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+);

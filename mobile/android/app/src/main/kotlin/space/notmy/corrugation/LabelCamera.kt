@@ -1,6 +1,7 @@
 package space.notmy.corrugation
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
@@ -32,6 +33,7 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -238,6 +240,11 @@ class LabelCamera(
                 focus(atX, atY, what, TAP_FOCUS_S) { lookAlike.lookAt(atX, atY) }
             }
             "seek" -> lookAlike.seek((call.arguments as List<*>).filterIsInstance<ByteArray>())
+            "snap" -> {
+                val (left, top, width, height) = (call.arguments as List<*>).map { it as Double }
+                val png = snap(left, top, width, height)
+                return if (png == null) result.error("snap", "The camera isn’t ready", null) else result.success(png)
+            }
             "torch" -> control?.enableTorch(call.arguments as Boolean)
             else -> return result.notImplemented()
         }
@@ -260,6 +267,19 @@ class LabelCamera(
             .setAutoCancelDuration(seconds, TimeUnit.SECONDS).build()
         // Sharp or not: it is done even if it failed, or a newer one replaced it.
         control.startFocusAndMetering(action).addListener(then, ContextCompat.getMainExecutor(activity))
+    }
+
+    /** Part of what shows, given in fractions of the view, as a PNG. Null before there is a picture. */
+    private fun snap(left: Double, top: Double, width: Double, height: Double): ByteArray? {
+        val all = view.bitmap ?: return null
+        val x = (left * all.width).toInt().coerceIn(0, all.width - 1)
+        val y = (top * all.height).toInt().coerceIn(0, all.height - 1)
+        val part = Bitmap.createBitmap(
+            all, x, y,
+            (width * all.width).toInt().coerceIn(1, all.width - x),
+            (height * all.height).toInt().coerceIn(1, all.height - y),
+        )
+        return ByteArrayOutputStream().also { part.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     }
 
     override fun getView(): View = view

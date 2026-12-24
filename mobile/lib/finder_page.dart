@@ -5,12 +5,14 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'api.dart';
 import 'finder_overlay.dart';
 import 'inventory.dart';
 import 'label_camera.dart';
 import 'label_link.dart';
 import 'label_tracker.dart';
 import 'look_alikes.dart';
+import 'photo.dart';
 import 'record_store.dart';
 import 'settings.dart';
 import 'suggestions.dart';
@@ -74,6 +76,9 @@ class _FinderPageState extends State<FinderPage>
 
   /// Where the camera was last told to focus.
   ({Offset at, Key key})? _focus;
+
+  /// What is being searched for by photo.
+  Rect? _snap;
 
   @override
   void initState() {
@@ -248,6 +253,57 @@ class _FinderPageState extends State<FinderPage>
     }
   }
 
+  /// Snaps what is around the finger, and shows the items that look like it.
+  Future<void> _onHold(LongPressStartDetails details) async {
+    if (_cameraAllowed != true || _cameraError != null) return;
+    if (_inventory == null || _snap != null) return;
+    _queryFocus.unfocus();
+    HapticFeedback.mediumImpact();
+    final side = _view.shortestSide * 0.45;
+    final at = details.localPosition;
+    final part = Rect.fromLTWH(
+      (at.dx - side / 2).clamp(0, _view.width - side),
+      (at.dy - side / 2).clamp(0, _view.height - side),
+      side,
+      side,
+    );
+    setState(() => _snap = part);
+    try {
+      final photo = await _camera.snap(
+        Rect.fromLTWH(
+          part.left / _view.width,
+          part.top / _view.height,
+          part.width / _view.width,
+          part.height / _view.height,
+        ),
+      );
+      if (!mounted) return;
+      final found = widget.store.api.searchByPhoto(photo)..ignore();
+      final open = await showModalBottomSheet<Map<String, String>>(
+        context: context,
+        showDragHandle: true,
+        isScrollControlled: true,
+        constraints: BoxConstraints(maxHeight: _view.height * 0.6),
+        builder: (_) => _LooksLike(
+          photo: photo,
+          found: found,
+          api: widget.store.api,
+          inventory: _inventory!,
+          nameOf: _nameOf,
+        ),
+      );
+      if (open != null && mounted) Navigator.pop(context, open);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Couldn’t take a photo: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _snap = null);
+    }
+  }
+
   Future<void> _showBox(Record box) async {
     final inventory = _inventory!;
     final open = await showModalBottomSheet<Map<String, String>>(
@@ -321,6 +377,7 @@ class _FinderPageState extends State<FinderPage>
               // The camera view ignores touches, so claim them here.
               behavior: HitTestBehavior.opaque,
               onTapUp: _onTap,
+              onLongPressStart: _onHold,
               onScaleStart: (_) => _zoomStart = _camera.zoom.value,
               onScaleUpdate: (d) {
                 if (d.pointerCount < 2) return;
@@ -344,6 +401,18 @@ class _FinderPageState extends State<FinderPage>
                 },
                 elapsed: () => _elapsed.value,
                 repaint: _elapsed,
+              ),
+            ),
+          ),
+        if (_snap case final part?)
+          Positioned.fromRect(
+            rect: part,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.white, width: 3),
+                ),
               ),
             ),
           ),
@@ -579,5 +648,73 @@ class _FocusRing extends StatelessWidget {
         ),
       ),
     ),
+  );
+}
+
+/// The items that look most like [photo].
+class _LooksLike extends StatelessWidget {
+  const _LooksLike({
+    required this.photo,
+    required this.found,
+    required this.api,
+    required this.inventory,
+    required this.nameOf,
+  });
+
+  final Uint8List photo;
+  final Future<SearchResult> found;
+  final Api api;
+  final Inventory inventory;
+  final String Function(Record) nameOf;
+
+  /// The server ranks everything with a photo.
+  static const _most = 12;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: FutureBuilder(
+      future: found,
+      builder: (context, answer) => ListView(
+        shrinkWrap: true,
+        children: [
+          ListTile(
+            leading: _square(Image.memory(photo, fit: BoxFit.cover)),
+            title: Text(
+              'Items that look like this',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+          ),
+          if (answer.hasError)
+            ListTile(
+              leading: const Icon(Icons.error_outline),
+              title: Text('Search failed: ${answer.error}'),
+            )
+          else if (answer.data case final result?) ...[
+            if (result.records.isEmpty) const ListTile(title: Text('None')),
+            for (final r in result.records.take(_most))
+              ListTile(
+                leading: _square(
+                  r.photos.isEmpty
+                      ? const Icon(Icons.label_outline)
+                      : Photo(api, r.photos.first),
+                ),
+                title: Text(nameOf(r)),
+                subtitle: Text(
+                  inventory.containersOf(r.id).map((c) => c.name).join(' › '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () => Navigator.pop(context, inventory.linkTo(r)),
+              ),
+          ] else
+            const LinearProgressIndicator(),
+        ],
+      ),
+    ),
+  );
+
+  static Widget _square(Widget child) => ClipRRect(
+    borderRadius: BorderRadius.circular(8),
+    child: SizedBox.square(dimension: 56, child: child),
   );
 }

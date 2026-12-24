@@ -51,6 +51,17 @@ class LabelCameraController {
   void focus(Offset at) =>
       _channel?.invokeMethod<void>('focus', [at.dx, at.dy]);
 
+  /// A PNG of [part] of the view, in fractions of its size.
+  Future<Uint8List> snap(Rect part) async {
+    final png = await _channel?.invokeMethod<Uint8List>('snap', [
+      part.left,
+      part.top,
+      part.width,
+      part.height,
+    ]);
+    return png ?? (throw StateError('The camera isn’t ready'));
+  }
+
   List<Uint8List> _sought = const [];
 
   /// Points out what looks like the thing in [photos]; none to stop.
