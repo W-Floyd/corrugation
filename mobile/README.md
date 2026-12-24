@@ -34,7 +34,8 @@ flutter build web --release --base-href /app/ --no-web-resources-cdn
 rm -rf ../dist/app && cp -R build/web ../dist/app
 ```
 
-The Docker image doesn't include it yet. `flutter run -d chrome` can't reach a server, as the API
+The Docker image includes it; keep `FLUTTER_VERSION` in the [Dockerfile](../Dockerfile) in step with the
+Flutter you develop with. `flutter run -d chrome` can't reach a server, as the API
 is same-origin only.
 
 ## How Find works

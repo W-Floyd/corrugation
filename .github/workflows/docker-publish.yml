@@ -6,6 +6,7 @@ on:
        - main
     paths:
       - '**.css'
+      - '**.dart'
       - '**.go'
       - '**.json'
       - '**.mod'
@@ -16,6 +17,10 @@ on:
       - '.dockerignore'
       - '.github/workflows/docker-publish.yml'
       - 'Dockerfile'
+      - 'backend/**.yaml'
+      - 'mobile/fonts/**'
+      - 'mobile/pubspec.*'
+      - 'mobile/web/**'
 
 jobs:
   build:
