@@ -601,6 +601,8 @@ class _HomePageState extends State<HomePage> {
       inventory: _store.inventory!,
       api: _store.api,
       suggestion: _suggestions.of(record),
+      nameOf: (r) => _suggestions.nameFor(r) ?? r.name,
+      refresh: _suggestions,
       onAction: (action) => _actions.run(action, record),
     );
     if (link != null && mounted) _open(link);
@@ -807,6 +809,7 @@ class _HomePageState extends State<HomePage> {
           inventory: inventory,
           api: _store.api,
           suggestion: _suggestions.of(record),
+          nameOf: (r) => _suggestions.nameFor(r) ?? r.name,
           onAction: (action) => _actions.run(action, record),
           onOpen: highlighted == null || inPlace ? null : _open,
           strip: false,

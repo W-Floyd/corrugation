@@ -29,24 +29,36 @@ Future<Query?> showRecordDetails(
   required Api api,
   Suggestion? suggestion,
   required void Function(RecordAction) onAction,
+  String Function(Record)? nameOf,
+  Listenable? refresh,
 }) {
   Widget details(
     BuildContext context, {
     bool photos = true,
     double inset = 0,
-  }) => RecordDetails(
-    record: record,
-    inventory: inventory,
-    api: api,
-    suggestion: suggestion,
-    onAction: (action) {
-      Navigator.pop(context);
-      onAction(action);
-    },
-    onOpen: (link) => Navigator.pop(context, link),
-    strip: photos,
-    inset: inset,
-  );
+  }) {
+    RecordDetails view(BuildContext context) => RecordDetails(
+      record: record,
+      inventory: inventory,
+      api: api,
+      suggestion: suggestion,
+      nameOf: nameOf,
+      onAction: (action) {
+        Navigator.pop(context);
+        onAction(action);
+      },
+      onOpen: (link) => Navigator.pop(context, link),
+      strip: photos,
+      inset: inset,
+    );
+    // Child suggestions arrive after the sheet opens; rebuild to show them.
+    return refresh == null
+        ? view(context)
+        : ListenableBuilder(
+            listenable: refresh,
+            builder: (context, _) => view(context),
+          );
+  }
   return MediaQuery.sizeOf(context).width < _wide
       ? showModalBottomSheet<Query>(
           context: context,
@@ -199,6 +211,7 @@ class RecordDetails extends StatelessWidget {
     required this.suggestion,
     required this.onAction,
     required this.onOpen,
+    this.nameOf,
     this.strip = true,
     this.inset = 0,
     this.contents = true,
@@ -209,6 +222,10 @@ class RecordDetails extends StatelessWidget {
   final Api api;
   final Suggestion? suggestion;
   final void Function(RecordAction) onAction;
+
+  /// A record's display name, so a blank child can show the AI's suggested
+  /// title instead of its reference number. Defaults to [Record.name].
+  final String Function(Record)? nameOf;
 
   /// Follows a link. Null when the record is already showing in its place.
   final void Function(Query)? onOpen;
@@ -381,7 +398,7 @@ class RecordDetails extends StatelessWidget {
                       ? Icons.label_outline
                       : Icons.inventory_2_outlined,
                 ),
-                title: Text(c.name),
+                title: Text((nameOf ?? (r) => r.name)(c)),
                 subtitle: recordFacts(c).isEmpty ? null : Text(recordFacts(c)),
                 onTap: onOpen == null
                     ? null
