@@ -41,17 +41,22 @@ void main() {
     expect(await back(tester), isFalse);
   });
 
-  testWidgets('an empty record opens its details, then its place', (
-    tester,
-  ) async {
-    await open(tester, link: {'r': '2'});
-    await tester.tap(find.text('Iron'));
-    await tester.pumpAndSettle();
-    expect(find.text('In Garage › Tool box'), findsOneWidget);
-    await tester.tap(find.text('Show in place'));
-    await tester.pumpAndSettle();
-    expect(router.query, {'r': '2', 'i': '3'});
-  });
+  for (final (button, query) in [
+    ('Show in place', {'r': '2', 'i': '3'}),
+    ('Open', {'r': '3'}),
+  ]) {
+    testWidgets('an empty record opens its details, then $button', (
+      tester,
+    ) async {
+      await open(tester, link: {'r': '2'});
+      await tester.tap(find.text('Iron'));
+      await tester.pumpAndSettle();
+      expect(find.text('In Garage › Tool box'), findsOneWidget);
+      await tester.tap(find.text(button));
+      await tester.pumpAndSettle();
+      expect(router.query, query);
+    });
+  }
 
   testWidgets('Back from a link into the middle reaches the top level', (
     tester,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'inventory.dart';
 import 'picker.dart';
+import 'recent_homes.dart';
 import 'record_card.dart';
 
 /// Picks where to move [record]. Pops with the container's ID, 0 being the top level.
@@ -21,6 +22,15 @@ class MovePage extends StatelessWidget {
       hotkey: null,
       onPick: id == now ? null : () => Navigator.pop(context, id),
     );
+    Choice home(Record r, [IconData? icon]) => choice(
+      r.id,
+      icon ??
+          (inventory.childrenOf(r.id).isEmpty
+              ? Icons.label_outline
+              : Icons.inventory_2_outlined),
+      [r.name, recordFacts(r)].where((s) => s.isNotEmpty).join(' · '),
+      pathOf(inventory.containersOf(r.id)),
+    );
     return Scaffold(
       appBar: AppBar(title: Text('Move ${record.name}')),
       body: SafeArea(
@@ -32,20 +42,17 @@ class MovePage extends StatelessWidget {
               if ('world'.contains(typed))
                 choice(0, Icons.public, 'World', 'Top level'),
             ];
+            final homes = inventory.homesFor(record, query);
+            final recent = [
+              if (typed.isEmpty)
+                for (final id in recentHomes)
+                  if (id != now) ...homes.where((r) => r.id == id),
+            ];
             return [
+              for (final r in recent) home(r, Icons.history),
               if (typed.isEmpty) ...world,
-              for (final r in inventory.homesFor(record, query))
-                choice(
-                  r.id,
-                  inventory.childrenOf(r.id).isEmpty
-                      ? Icons.label_outline
-                      : Icons.inventory_2_outlined,
-                  [
-                    r.name,
-                    recordFacts(r),
-                  ].where((s) => s.isNotEmpty).join(' · '),
-                  pathOf(inventory.containersOf(r.id)),
-                ),
+              for (final r in homes)
+                if (!recent.contains(r)) home(r),
               // Enter picks the first, and few who type a letter of it mean this.
               if (typed.isNotEmpty) ...world,
             ];

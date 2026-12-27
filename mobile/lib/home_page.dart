@@ -132,6 +132,13 @@ class _HomePageState extends State<HomePage> {
   Record? get _highlighted =>
       _records.where((r) => r.id == _cursor).firstOrNull;
 
+  /// The container searched from, by name, if [r] can be moved there.
+  String? _hereFor(Record r) => switch (_place.container) {
+    final here? when _search.active && _store.inventory!.canHold(here.id, r) =>
+      _suggestions.nameFor(here) ?? here.name,
+    _ => null,
+  };
+
   bool get _wide => MediaQuery.sizeOf(context).width >= _roomy;
 
   /// Tells apart the lists that can show.
@@ -389,6 +396,14 @@ class _HomePageState extends State<HomePage> {
         [letter('M', LogicalKeyboardKey.keyM)],
       ),
       Command(
+        'Move$inside to ${container?.name ?? 'here'}',
+        Icons.move_to_inbox,
+        highlighted == null || _hereFor(highlighted) == null
+            ? null
+            : act(RecordAction.moveHere, highlighted),
+        [letter('Shift+M', LogicalKeyboardKey.keyM, shift: true)],
+      ),
+      Command(
         'Delete$inside',
         Icons.delete_outline,
         act(RecordAction.delete, highlighted),
@@ -604,6 +619,7 @@ class _HomePageState extends State<HomePage> {
       api: _store.api,
       suggestion: _suggestions.of(record),
       nameOf: (r) => _suggestions.nameFor(r) ?? r.name,
+      here: _hereFor(record),
       refresh: _suggestions,
       onAction: (action) => _actions.run(action, record),
     );
@@ -692,11 +708,23 @@ class _HomePageState extends State<HomePage> {
 
   Widget _narrowLayout(Place place) => Scaffold(
     body: SafeArea(bottom: false, child: _listing(place, _searchBar(place))),
-    floatingActionButton: _findButton,
-    floatingActionButtonLocation: FloatingActionButtonLocation.endContained,
     bottomNavigationBar: _store.inventory == null
         ? null
-        : BottomAppBar(child: Row(children: _addButtons(place))),
+        : BottomAppBar(
+            child: Row(
+              children: [
+                _searchByPhotoButton,
+                Expanded(
+                  // Shrinks for large text on a small phone.
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: _mainButtons(place, elevation: 0),
+                  ),
+                ),
+              ],
+            ),
+          ),
   );
 
   Widget _wideLayout(Place place) => Scaffold(
@@ -712,7 +740,7 @@ class _HomePageState extends State<HomePage> {
                 spacing: 4,
                 children: [
                   Expanded(child: _searchBar(place)),
-                  if (_store.inventory != null) ..._addButtons(place),
+                  if (_store.inventory != null) _searchByPhotoButton,
                 ],
               ),
             ),
@@ -725,36 +753,45 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
     ),
-    floatingActionButton: _findButton,
+    floatingActionButton: _store.inventory == null ? null : _mainButtons(place),
     floatingActionButtonLocation: FloatingActionButtonLocation.startFloat,
   );
 
-  Widget? get _findButton => canFindByCamera
-      ? FloatingActionButton.extended(
+  Widget _mainButtons(Place place, {double? elevation}) => Row(
+    mainAxisSize: MainAxisSize.min,
+    spacing: 12,
+    children: [
+      FloatingActionButton(
+        heroTag: null,
+        elevation: elevation,
+        tooltip: withKey('New item', 'N'),
+        onPressed: () => _actions.add(place.id),
+        child: const Icon(Icons.add),
+      ),
+      if (canTakePhoto)
+        FloatingActionButton(
+          heroTag: null,
+          elevation: elevation,
+          tooltip: withKey('New item from a photo', 'C'),
+          onPressed: () => _actions.addFromPhoto(place.id),
+          child: const Icon(Icons.add_a_photo_outlined),
+        ),
+      if (canFindByCamera)
+        FloatingActionButton.extended(
+          heroTag: null,
+          elevation: elevation,
           onPressed: _find,
           icon: const Icon(Icons.view_in_ar),
           label: const Text('Find'),
-        )
-      : null;
+        ),
+    ],
+  );
 
-  List<Widget> _addButtons(Place place) => [
-    IconButton(
-      tooltip: withKey('New item', 'N'),
-      icon: const Icon(Icons.add),
-      onPressed: () => _actions.add(place.id),
-    ),
-    if (canTakePhoto)
-      IconButton(
-        tooltip: withKey('New item from a photo', 'C'),
-        icon: const Icon(Icons.add_a_photo_outlined),
-        onPressed: () => _actions.addFromPhoto(place.id),
-      ),
-    IconButton(
-      tooltip: 'Search by photo',
-      icon: const Icon(Icons.image_search),
-      onPressed: _actions.searchByPhoto,
-    ),
-  ];
+  Widget get _searchByPhotoButton => IconButton(
+    tooltip: 'Search by photo',
+    icon: const Icon(Icons.image_search),
+    onPressed: _actions.searchByPhoto,
+  );
 
   /// The records showing, under [bar] and what else there is to say about them.
   Widget _listing(Place place, Widget bar) => Column(
@@ -796,11 +833,6 @@ class _HomePageState extends State<HomePage> {
       );
     }
     final inventory = _store.inventory!;
-    // Already in view, with nothing in it to open.
-    final inPlace =
-        highlighted != null &&
-        !_search.active &&
-        inventory.childrenOf(record.id).isEmpty;
     return MetaData(
       metaData: record,
       behavior: HitTestBehavior.opaque,
@@ -813,7 +845,9 @@ class _HomePageState extends State<HomePage> {
           suggestion: _suggestions.of(record),
           nameOf: (r) => _suggestions.nameFor(r) ?? r.name,
           onAction: (action) => _actions.run(action, record),
-          onOpen: highlighted == null || inPlace ? null : _open,
+          onOpen: highlighted == null ? null : _open,
+          inPlace: !_search.active,
+          here: _hereFor(record),
           strip: false,
           contents: highlighted != null,
         ),
@@ -1016,7 +1050,10 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 SliverPadding(
-                  padding: const EdgeInsets.all(_gap),
+                  // The last row can be scrolled clear of the floating buttons.
+                  padding: const EdgeInsets.all(
+                    _gap,
+                  ).copyWith(bottom: _wide ? 88 : _gap),
                   sliver: SliverGrid.builder(
                     itemCount: records.length,
                     gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(

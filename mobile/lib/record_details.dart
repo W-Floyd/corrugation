@@ -14,6 +14,9 @@ enum RecordAction {
   find,
   edit,
   move,
+
+  /// Into the container showing.
+  moveHere,
   addPhoto,
   addInside,
   photoInside,
@@ -30,6 +33,7 @@ Future<Query?> showRecordDetails(
   Suggestion? suggestion,
   required void Function(RecordAction) onAction,
   String Function(Record)? nameOf,
+  String? here,
   Listenable? refresh,
 }) {
   Widget details(BuildContext context, {bool photos = true, double inset = 0}) {
@@ -39,6 +43,7 @@ Future<Query?> showRecordDetails(
       api: api,
       suggestion: suggestion,
       nameOf: nameOf,
+      here: here,
       onAction: (action) {
         Navigator.pop(context);
         onAction(action);
@@ -212,6 +217,8 @@ class RecordDetails extends StatelessWidget {
     this.strip = true,
     this.inset = 0,
     this.contents = true,
+    this.inPlace = false,
+    this.here,
   });
 
   final Record record;
@@ -224,7 +231,7 @@ class RecordDetails extends StatelessWidget {
   /// title instead of its reference number. Defaults to [Record.name].
   final String Function(Record)? nameOf;
 
-  /// Follows a link. Null when the record is already showing in its place.
+  /// Follows a link. Null when already inside the record.
   final void Function(Query)? onOpen;
 
   /// Whether to show its photos, in a strip.
@@ -232,6 +239,12 @@ class RecordDetails extends StatelessWidget {
 
   /// Whether to list what is inside.
   final bool contents;
+
+  /// Whether it is already showing among what is around it.
+  final bool inPlace;
+
+  /// The name of the container showing, if the record can be moved there.
+  final String? here;
 
   /// Kept clear of the name, for a close button.
   final double inset;
@@ -327,13 +340,26 @@ class RecordDetails extends StatelessWidget {
               runSpacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (onOpen != null)
+                if (onOpen != null) ...[
+                  // Even when empty, as that is where to add to it.
                   FilledButton.icon(
-                    onPressed: () => onOpen(inventory.linkTo(record)),
-                    icon: Icon(
-                      children.isEmpty ? Icons.my_location : Icons.folder_open,
+                    onPressed: () => onOpen({'r': '${record.id}'}),
+                    icon: const Icon(Icons.folder_open),
+                    label: const Text('Open'),
+                  ),
+                  if (children.isEmpty && !inPlace)
+                    FilledButton.tonalIcon(
+                      onPressed: () => onOpen(inventory.linkTo(record)),
+                      icon: const Icon(Icons.my_location),
+                      label: const Text('Show in place'),
                     ),
-                    label: Text(children.isEmpty ? 'Show in place' : 'Open'),
+                ],
+                if (here case final here?)
+                  action(
+                    RecordAction.moveHere,
+                    Icons.move_to_inbox,
+                    'Move to $here',
+                    'Shift+M',
                   ),
                 if (canFindByCamera)
                   action(

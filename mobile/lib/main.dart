@@ -8,12 +8,14 @@ import 'server_page.dart';
 import 'session.dart';
 import 'settings.dart';
 import 'sign_in_page.dart';
+import 'recent_homes.dart';
 import 'trials.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   initPlatform();
   if (labelCameraOnTrial) await loadTrials();
+  await loadRecentHomes();
   final server = fixedServer;
   final settings = server == null
       ? await Settings.load()

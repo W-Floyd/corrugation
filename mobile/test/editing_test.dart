@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:corrugation/app_router.dart';
+import 'package:corrugation/recent_homes.dart';
+import 'package:corrugation/record_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
@@ -48,6 +50,7 @@ void main() {
   }) async {
     ImagePickerPlatform.instance = picker = _Picker();
     server = FakeServer();
+    recentHomes.clear();
     before?.call();
     router = (await openHome(tester, server, link: link)).router;
   }
@@ -354,6 +357,62 @@ void main() {
     // The snack bar's own clean-up must not outlast the test.
     await settle(tester);
   });
+
+  testWidgets('offers first where things were last moved to', (tester) async {
+    await open(
+      tester,
+      link: {'r': '1'},
+      before: () => recentHomes.addAll([99, 3, 1, 4]),
+    );
+    List<String?> offered() => [
+      for (final t in tester.widgetList<ListTile>(find.byType(ListTile)))
+        (t.title! as Text).data,
+    ];
+    await details(tester, 'Tool box');
+    await tap(tester, find.text('Move'));
+    // Not what is gone, what is inside it, nor first where it is now.
+    expect(offered(), ['Kitchen', 'World', 'Garage · #CZM1']);
+    // Typing finds as ever.
+    await tester.enterText(field('Name or number'), 'gar');
+    await settle(tester);
+    expect(offered(), ['Garage · #CZM1']);
+    await tester.enterText(field('Name or number'), '');
+    await settle(tester);
+    await tap(tester, find.widgetWithText(ListTile, 'Kitchen'));
+    expect(server.writes, ['PATCH /api/record/2 {"ParentID":4}']);
+    expect(recentHomes, [4, 99, 3]);
+    await settle(tester);
+  });
+
+  // Where the search is from, what it finds, and where that can be moved from there.
+  for (final (place, found, offer) in [
+    ('4', 3, 'Move to Kitchen'),
+    ('1', 3, 'Move to Garage'),
+    // It is there already, is there itself, or holds it.
+    ('2', 3, null),
+    ('2', 2, null),
+    ('2', 1, null),
+  ]) {
+    testWidgets('a search in $place that finds $found offers $offer', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        link: {'r': place, 'q': 'thing'},
+        before: () => server.hits = [found],
+      );
+      await tester.longPress(find.byType(RecordCard));
+      await tester.pumpAndSettle();
+      expect(find.text('Move'), findsOneWidget);
+      if (offer == null) {
+        expect(find.textContaining('Move to'), findsNothing);
+        return;
+      }
+      await tap(tester, find.text(offer));
+      expect(server.writes, ['PATCH /api/record/$found {"ParentID":$place}']);
+      await settle(tester);
+    });
+  }
 
   testWidgets('deleting the container showing goes up', (tester) async {
     await open(tester, link: {'r': '2'});

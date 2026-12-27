@@ -253,6 +253,12 @@ void main() {
     await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
     expect(find.text('Edit Iron'), findsOneWidget);
+    await press(tester, 'esc');
+    await tester.tap(find.widgetWithText(FilledButton, 'Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Empty'), findsOneWidget);
+    // Inside it now.
+    expect(find.widgetWithText(FilledButton, 'Open'), findsNothing);
   });
 
   testWidgets('Enter shows details over a narrow list', (tester) async {

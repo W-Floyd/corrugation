@@ -8,6 +8,7 @@ import 'inventory.dart';
 import 'move_page.dart';
 import 'new_photo.dart';
 import 'place.dart';
+import 'recent_homes.dart';
 import 'record_details.dart';
 import 'record_store.dart';
 
@@ -39,6 +40,7 @@ class RecordActions {
     RecordAction.find => find(record),
     RecordAction.edit => edit(record),
     RecordAction.move => move(record),
+    RecordAction.moveHere => moveInto(record, _here),
     RecordAction.addPhoto => addPhoto(record),
     RecordAction.addInside => add(record.id),
     RecordAction.photoInside => addFromPhoto(record.id),
@@ -100,7 +102,9 @@ class RecordActions {
   Future<void> move(Record record) async {
     final now = _inventory[record.id] ?? record;
     final to = await _push<int>(MovePage(record: now, inventory: _inventory));
-    if (to != null) await moveInto(now, to);
+    if (to == null) return;
+    rememberHome(to);
+    await moveInto(now, to);
   }
 
   /// 0 is the top level.
