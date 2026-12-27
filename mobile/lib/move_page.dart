@@ -7,10 +7,23 @@ import 'record_card.dart';
 
 /// Picks where to move [record]. Pops with the container's ID, 0 being the top level.
 class MovePage extends StatelessWidget {
-  const MovePage({super.key, required this.record, required this.inventory});
+  const MovePage({
+    super.key,
+    required this.record,
+    required this.inventory,
+    this.scan,
+  });
 
   final Record record;
   final Inventory inventory;
+
+  /// Picks a container with the camera; null without one.
+  final Future<int?> Function()? scan;
+
+  Future<void> _scan(BuildContext context) async {
+    final to = await scan!();
+    if (to != null && context.mounted) Navigator.pop(context, to);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -32,7 +45,20 @@ class MovePage extends StatelessWidget {
       pathOf(inventory.containersOf(r.id)),
     );
     return Scaffold(
-      appBar: AppBar(title: Text('Move ${record.name}')),
+      appBar: AppBar(
+        title: Text('Move ${record.name}'),
+        actions: [
+          if (scan != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: FilledButton.icon(
+                onPressed: () => _scan(context),
+                icon: const Icon(Icons.qr_code_scanner),
+                label: const Text('Scan label'),
+              ),
+            ),
+        ],
+      ),
       body: SafeArea(
         child: Picker(
           hint: 'Name or number',

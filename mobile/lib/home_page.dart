@@ -63,6 +63,7 @@ class _HomePageState extends State<HomePage> {
     store: _store,
     router: _router,
     find: _find,
+    scanHome: _scanHome,
   );
   late final _changes = Listenable.merge([
     _store,
@@ -673,6 +674,14 @@ class _HomePageState extends State<HomePage> {
     );
     if (link != null && mounted) _open(link);
   }
+
+  Future<int?> _scanHome(Record moving) => Navigator.push<int>(
+    context,
+    MaterialPageRoute(
+      builder: (_) =>
+          FinderPage(settings: widget.settings, store: _store, moving: moving),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(

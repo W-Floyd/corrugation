@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:corrugation/app_router.dart';
+import 'package:corrugation/inventory.dart';
+import 'package:corrugation/move_page.dart';
 import 'package:corrugation/recent_homes.dart';
 import 'package:corrugation/record_card.dart';
 import 'package:flutter/material.dart';
@@ -383,6 +385,39 @@ void main() {
     expect(recentHomes, [4, 99, 3]);
     await settle(tester);
   });
+
+  for (final (found, want) in [(4, 4), (null, null)]) {
+    testWidgets('a scan that finds $found picks $want', (tester) async {
+      int? to;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => to = await Navigator.push<int>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => MovePage(
+                    record: const Record(id: 3, title: 'Iron'),
+                    inventory: Inventory(const []),
+                    scan: () async => found,
+                  ),
+                ),
+              ),
+              child: const Text('Start'),
+            ),
+          ),
+        ),
+      );
+      await tap(tester, find.text('Start'));
+      await tap(tester, find.text('Scan label'));
+      expect(to, want);
+      // Backing out of the camera leaves the list to pick from.
+      expect(
+        find.text('Move Iron'),
+        want == null ? findsOneWidget : findsNothing,
+      );
+    });
+  }
 
   // Where the search is from, what it finds, and where that can be moved from there.
   for (final (place, found, offer) in [

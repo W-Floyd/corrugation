@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:corrugation/finder_page.dart';
+import 'package:corrugation/label_camera.dart';
 import 'package:corrugation/place.dart';
 import 'package:corrugation/record_store.dart';
 import 'package:corrugation/session.dart';
@@ -16,6 +17,7 @@ import 'fake_server.dart';
 void main() {
   late FakeServer server;
   Query? opened;
+  int? home;
 
   // The camera view repaints for as long as it shows, so never settles.
   Future<void> tap(WidgetTester tester, Finder what) async {
@@ -28,6 +30,7 @@ void main() {
     WidgetTester tester,
     int target, {
     bool camera = false,
+    bool moving = false,
   }) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('flutter.baseflow.com/permissions/methods'),
@@ -47,21 +50,26 @@ void main() {
     addTearDown(store.dispose);
     store.start();
     await store.reload();
-    opened = null;
+    opened = home = null;
     await tester.pumpWidget(
       MaterialApp(
         home: Builder(
           builder: (context) => TextButton(
-            onPressed: () async => opened = await Navigator.push<Query>(
-              context,
-              MaterialPageRoute(
-                builder: (_) => FinderPage(
-                  settings: Settings(server: session.server),
-                  store: store,
-                  target: store.inventory![target],
+            onPressed: () async {
+              final record = store.inventory![target];
+              final got = await Navigator.push<Object>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => FinderPage(
+                    settings: Settings(server: session.server),
+                    store: store,
+                    target: moving ? null : record,
+                    moving: moving ? record : null,
+                  ),
                 ),
-              ),
-            ),
+              );
+              moving ? home = got as int? : opened = got as Query?;
+            },
             child: const Text('Start'),
           ),
         ),
@@ -178,8 +186,12 @@ void main() {
     expect(find.text('#5'), findsNothing);
   });
 
+  /// The channel of the camera that shows.
+  String? camera;
+
   /// Pretends there is a camera, and returns what it is told as "method arguments".
   List<String> fakeCamera(WidgetTester tester) {
+    camera = null;
     final told = <String>[];
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
@@ -188,6 +200,7 @@ void main() {
       if (call.method != 'create') return null;
       // Ids count up from test to test.
       final id = (call.arguments as Map)['id'];
+      camera = 'corrugation/label_camera/$id';
       messenger.setMockMethodCallHandler(
         MethodChannel('corrugation/label_camera/$id'),
         (call) async {
@@ -212,6 +225,67 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     expect(told, hasLength(1));
   });
+
+  /// Shows the camera a label at 400, 300 of its 800 x 600 view.
+  Future<void> showLabel(WidgetTester tester, String url) async {
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      camera!,
+      const StandardMethodCodec().encodeMethodCall(
+        MethodCall('frame', {
+          'width': 800.0,
+          'height': 600.0,
+          'codes': [
+            {
+              'text': url,
+              'corners': [
+                380.0,
+                280.0,
+                420.0,
+                280.0,
+                420.0,
+                320.0,
+                380.0,
+                320.0,
+              ],
+            },
+          ],
+        }),
+      ),
+      (_) {},
+    );
+    await tester.pump();
+  }
+
+  // Moving the tool box, which is in the garage and holds the iron.
+  for (final (label, want, says) in [
+    ('?r=4', 4, null),
+    ('?l=CZM1', null, 'Tool box is in Garage already'),
+    ('?r=2', null, 'That is Tool box itself'),
+    ('?r=3', null, 'Iron is inside Tool box'),
+    ('?r=99', null, null),
+  ]) {
+    testWidgets('moving to $label by camera gives $want', (tester) async {
+      final told = fakeCamera(tester);
+      await start(tester, 2, camera: true, moving: true);
+      expect(find.text('Move Tool box'), findsOneWidget);
+      await showLabel(tester, 'https://box.example/$label');
+      // Seeing it isn't picking it.
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(home, isNull);
+      expect(find.text('Move Tool box'), findsOneWidget);
+      await tester.longPressAt(const Offset(200, 450));
+      await tester.pump();
+      expect(told.where((t) => t.startsWith('snap')), isEmpty);
+      await showLabel(tester, 'https://box.example/$label');
+      await tap(tester, find.byType(LabelCamera));
+      expect(home, want);
+      expect(
+        find.text('Move Tool box'),
+        want == null ? findsOneWidget : findsNothing,
+      );
+      if (says != null) expect(find.text(says), findsOneWidget);
+    });
+  }
 
   // The view is 800 x 600, so what is snapped is 270 square.
   for (final (where, at, want) in [

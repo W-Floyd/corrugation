@@ -17,6 +17,7 @@ class FinderOverlay extends CustomPainter {
     required this.tracker,
     required this.inventory,
     required this.holders,
+    this.pickable,
     required this.lookAlikes,
     required this.sought,
     required this.elapsed,
@@ -28,6 +29,9 @@ class FinderOverlay extends CustomPainter {
 
   /// Matches by the record holding them; null when not searching.
   final Map<int, List<Record>>? holders;
+
+  /// Whether a box can be picked, if that is what for; those that can't are muted.
+  final bool Function(Record)? pickable;
 
   final LookAlikes lookAlikes;
 
@@ -58,7 +62,7 @@ class FinderOverlay extends CustomPainter {
   }
 
   void _paintLabel(Canvas canvas, Size size, TrackedLabel label, Record? r) {
-    final muted = holders != null || r == null;
+    final muted = holders != null || r == null || !(pickable?.call(r) ?? true);
     final color = muted ? _mutedColor : _boxColor;
     canvas.drawPath(
       Path()..addPolygon(label.corners, true),

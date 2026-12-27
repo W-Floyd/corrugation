@@ -20,13 +20,15 @@ import 'suggestions.dart';
 
 /// Live camera view that names labelled boxes and points out those holding the item searched for.
 ///
-/// Pops with the query of the site page to open.
+/// Pops with the query of the site page to open or, given something to move, with the ID of the box
+/// tapped.
 class FinderPage extends StatefulWidget {
   const FinderPage({
     super.key,
     required this.settings,
     required this.store,
     this.target,
+    this.moving,
   });
 
   final Settings settings;
@@ -34,6 +36,9 @@ class FinderPage extends StatefulWidget {
 
   /// What to look for from the start.
   final Record? target;
+
+  /// What a box is being picked for.
+  final Record? moving;
 
   @override
   State<FinderPage> createState() => _FinderPageState();
@@ -246,7 +251,7 @@ class _FinderPageState extends State<FinderPage>
     final label = _tracker.hitTest(details.localPosition);
     final record = label == null ? null : _inventory?.resolve(label.link);
     if (record != null) {
-      _showBox(record);
+      widget.moving == null ? _showBox(record) : _moveTo(record);
     } else if (_cameraAllowed == true &&
         _cameraError == null &&
         _camera.canFocus) {
@@ -254,6 +259,27 @@ class _FinderPageState extends State<FinderPage>
       _camera.focus(Offset(at.dx / _view.width, at.dy / _view.height));
       setState(() => _focus = (at: at, key: UniqueKey()));
     }
+  }
+
+  void _moveTo(Record box) {
+    final moving = widget.moving!;
+    if (_inventory!.canHold(box.id, moving)) {
+      Navigator.pop(context, box.id);
+      return;
+    }
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            box.id == moving.id
+                ? 'That is ${moving.name} itself'
+                : _inventory![moving.id]?.parentId == box.id
+                ? '${moving.name} is in ${box.name} already'
+                : '${box.name} is inside ${moving.name}',
+          ),
+        ),
+      );
   }
 
   /// Snaps what is around the finger, and shows the items that look like it.
@@ -380,7 +406,7 @@ class _FinderPageState extends State<FinderPage>
               // The camera view ignores touches, so claim them here.
               behavior: HitTestBehavior.opaque,
               onTapUp: _onTap,
-              onLongPressStart: _onHold,
+              onLongPressStart: widget.moving == null ? _onHold : null,
               onScaleStart: (_) => _zoomStart = _camera.zoom.value,
               onScaleUpdate: (d) {
                 if (d.pointerCount < 2) return;
@@ -397,6 +423,10 @@ class _FinderPageState extends State<FinderPage>
                 tracker: _tracker,
                 inventory: inventory,
                 holders: _holders,
+                pickable: switch (widget.moving) {
+                  final moving? => (r) => inventory.canHold(r.id, moving),
+                  null => null,
+                },
                 lookAlikes: _lookAlikes,
                 sought: switch (_targets) {
                   [final only] => _nameOf(only),
@@ -425,7 +455,7 @@ class _FinderPageState extends State<FinderPage>
             padding: const EdgeInsets.all(12),
             child: Column(
               children: [
-                _searchBar(),
+                widget.moving == null ? _searchBar() : _moveBar(),
                 if (_inventory == null && widget.store.error != null)
                   Card(
                     child: ListTile(
@@ -544,17 +574,33 @@ class _FinderPageState extends State<FinderPage>
           icon: const Icon(Icons.close),
           onPressed: _clear,
         ),
-      ValueListenableBuilder(
-        valueListenable: _camera.torch,
-        builder: (context, on, _) => on == null
-            ? const SizedBox.shrink()
-            : IconButton(
-                tooltip: 'Torch',
-                icon: Icon(on ? Icons.flash_on : Icons.flash_off),
-                onPressed: _camera.toggleTorch,
-              ),
-      ),
+      _torch(),
     ],
+  );
+
+  Widget _moveBar() => Card(
+    child: ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+      leading: const BackButton(),
+      title: Text(
+        'Move ${widget.moving!.name}',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: const Text('Tap the box to move it to'),
+      trailing: _torch(),
+    ),
+  );
+
+  Widget _torch() => ValueListenableBuilder(
+    valueListenable: _camera.torch,
+    builder: (context, on, _) => on == null
+        ? const SizedBox.shrink()
+        : IconButton(
+            tooltip: 'Torch',
+            icon: Icon(on ? Icons.flash_on : Icons.flash_off),
+            onPressed: _camera.toggleTorch,
+          ),
   );
 
   Widget _results() {

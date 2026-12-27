@@ -11,6 +11,7 @@ import 'place.dart';
 import 'recent_homes.dart';
 import 'record_details.dart';
 import 'record_store.dart';
+import 'trials.dart';
 
 /// Changes records on behalf of the page at [context].
 class RecordActions {
@@ -19,6 +20,7 @@ class RecordActions {
     required this.store,
     required this.router,
     required this.find,
+    required this.scanHome,
   });
 
   final BuildContext context;
@@ -27,6 +29,9 @@ class RecordActions {
 
   /// Looks for a record with the camera.
   final void Function(Record) find;
+
+  /// Picks where to move a record with the camera.
+  final Future<int?> Function(Record) scanHome;
 
   /// Photos searched by, under the name the link gives them.
   final searchPhotos = <String, Uint8List>{};
@@ -101,7 +106,13 @@ class RecordActions {
 
   Future<void> move(Record record) async {
     final now = _inventory[record.id] ?? record;
-    final to = await _push<int>(MovePage(record: now, inventory: _inventory));
+    final to = await _push<int>(
+      MovePage(
+        record: now,
+        inventory: _inventory,
+        scan: canFindByCamera ? () => scanHome(now) : null,
+      ),
+    );
     if (to == null) return;
     rememberHome(to);
     await moveInto(now, to);
