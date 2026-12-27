@@ -6,8 +6,8 @@ import 'inventory.dart';
 import 'new_photo.dart';
 import 'photo.dart';
 import 'place.dart';
-import 'platform.dart';
 import 'record_card.dart';
+import 'trials.dart';
 
 /// What can be done to a record.
 enum RecordAction {
@@ -32,11 +32,7 @@ Future<Query?> showRecordDetails(
   String Function(Record)? nameOf,
   Listenable? refresh,
 }) {
-  Widget details(
-    BuildContext context, {
-    bool photos = true,
-    double inset = 0,
-  }) {
+  Widget details(BuildContext context, {bool photos = true, double inset = 0}) {
     RecordDetails view(BuildContext context) => RecordDetails(
       record: record,
       inventory: inventory,
@@ -59,6 +55,7 @@ Future<Query?> showRecordDetails(
             builder: (context, _) => view(context),
           );
   }
+
   return MediaQuery.sizeOf(context).width < _wide
       ? showModalBottomSheet<Query>(
           context: context,

@@ -61,9 +61,9 @@ class BrowserWebcam implements Webcam {
           )
           .toDart;
     } catch (e) {
-      throw WebcamException(_explain(e));
+      throw WebcamException(explainCameraError(e));
     }
-    if (_closed) return _end(stream);
+    if (_closed) return endStream(stream);
     _stream = stream;
     chosen = stream.getVideoTracks().toDart.first.getSettings().deviceId;
     // Browsers name them only once one may be used.
@@ -72,20 +72,6 @@ class BrowserWebcam implements Webcam {
         if (d.kind == 'videoinput') (id: d.deviceId, name: d.label),
     ];
     if (chosen case final id?) storage.setItem(_lastUsed, id);
-  }
-
-  static String _explain(Object e) {
-    final error = e as JSAny;
-    if (!error.isA<web.DOMException>()) return 'Couldn’t open the camera: $e';
-    final problem = error as web.DOMException;
-    return switch (problem.name) {
-      'NotAllowedError' =>
-        'The browser may not use the camera. Allow it for this site, then retry.',
-      'NotFoundError' => 'No camera found',
-      'NotReadableError' =>
-        'Couldn’t open the camera. Is another app using it?',
-      _ => 'Couldn’t open the camera: ${problem.message}',
-    };
   }
 
   @override
@@ -117,7 +103,7 @@ class BrowserWebcam implements Webcam {
       ..width = video.videoWidth
       ..height = video.videoHeight;
     _still.context2D.drawImage(video, 0, 0);
-    return _jpeg(_still);
+    return canvasBytes(_still, 'image/jpeg');
   }
 
   @override
@@ -130,34 +116,14 @@ class BrowserWebcam implements Webcam {
       ..translate(canvas.width / 2, canvas.height / 2)
       ..rotate(quarters * pi / 2)
       ..drawImage(_still, -w / 2, -h / 2);
-    return _jpeg(canvas);
-  }
-
-  static Future<Uint8List> _jpeg(web.HTMLCanvasElement canvas) async {
-    final done = Completer<web.Blob?>();
-    canvas.toBlob(
-      ((web.Blob? blob) => done.complete(blob)).toJS,
-      'image/jpeg',
-      0.92.toJS,
-    );
-    final blob = await done.future;
-    if (blob == null) {
-      throw const WebcamException('The browser couldn’t make the photo');
-    }
-    return (await blob.arrayBuffer().toDart).toDart.asUint8List();
+    return canvasBytes(canvas, 'image/jpeg');
   }
 
   void _stop() {
-    if (_stream case final stream?) _end(stream);
+    if (_stream case final stream?) endStream(stream);
     _stream = null;
     _video?.srcObject = null;
     _video = null;
-  }
-
-  static void _end(web.MediaStream stream) {
-    for (final track in stream.getTracks().toDart) {
-      track.stop();
-    }
   }
 
   @override
@@ -166,4 +132,38 @@ class BrowserWebcam implements Webcam {
     _closed = true;
     _stop();
   }
+}
+
+/// What to say when a camera can't be opened.
+String explainCameraError(Object e) {
+  final error = e as JSAny;
+  if (!error.isA<web.DOMException>()) return 'Couldn’t open the camera: $e';
+  final problem = error as web.DOMException;
+  return switch (problem.name) {
+    'NotAllowedError' =>
+      'The browser may not use the camera. Allow it for this site, then retry.',
+    'NotFoundError' => 'No camera found',
+    'NotReadableError' => 'Couldn’t open the camera. Is another app using it?',
+    _ => 'Couldn’t open the camera: ${problem.message}',
+  };
+}
+
+void endStream(web.MediaStream stream) {
+  for (final track in stream.getTracks().toDart) {
+    track.stop();
+  }
+}
+
+Future<Uint8List> canvasBytes(web.HTMLCanvasElement canvas, String type) async {
+  final done = Completer<web.Blob?>();
+  canvas.toBlob(
+    ((web.Blob? blob) => done.complete(blob)).toJS,
+    type,
+    0.92.toJS,
+  );
+  final blob = await done.future;
+  if (blob == null) {
+    throw const WebcamException('The browser couldn’t make the photo');
+  }
+  return (await blob.arrayBuffer().toDart).toDart.asUint8List();
 }

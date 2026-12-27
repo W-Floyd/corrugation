@@ -5,6 +5,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:web/web.dart' as web;
 
+import 'label_camera.dart';
+import 'label_camera_web.dart';
 import 'place.dart';
 import 'session.dart';
 import 'webcam.dart';
@@ -15,10 +17,24 @@ void initPlatform() => usePathUrlStrategy();
 /// The server, where there is no choice of one.
 Uri? get fixedServer => Uri.parse(web.window.location.origin);
 
-const canFindByCamera = false;
-
 /// Browsers only give out cameras over https, or on this computer.
 final hasWebcam = web.window.isSecureContext;
+
+final hasLabelCamera = hasWebcam;
+
+/// Whether the user has to turn it on first.
+const labelCameraOnTrial = true;
+
+/// Whether it can point out what looks like an item.
+const canSpotLookAlikes = false;
+
+/// The browser asks once the camera is opened.
+Future<bool> askForCamera() async => true;
+
+Widget labelCameraView({
+  required void Function(CameraCall) onCreated,
+  required void Function(String event, Object? arguments) onEvent,
+}) => BrowserLabelCamera(onCreated: onCreated, onEvent: onEvent);
 
 Webcam newWebcam() => BrowserWebcam();
 

@@ -151,8 +151,8 @@ class FinderOverlay extends CustomPainter {
       );
     final more = matches.length > 1 ? ' +${matches.length - 1}' : '';
     final text = matches.first.id == r.id
-        ? '✓ ${r.name}$more'
-        : '✓ ${matches.first.name}$more\nin ${r.name}';
+        ? '${r.name}$more'
+        : '${matches.first.name}$more\nin ${r.name}';
     _paintPill(
       canvas,
       size,
@@ -161,6 +161,7 @@ class FinderOverlay extends CustomPainter {
       background: hitColor,
       foreground: Colors.black,
       fontSize: 16,
+      ticked: true,
     );
   }
 
@@ -173,14 +174,24 @@ class FinderOverlay extends CustomPainter {
     required Color background,
     required Color foreground,
     required double fontSize,
+    bool ticked = false,
   }) {
     final painter = TextPainter(
       text: TextSpan(
-        text: text,
+        children: [
+          // The icon, as browsers would have to fetch another font for a plain ✓.
+          if (ticked)
+            TextSpan(
+              text: String.fromCharCode(Icons.check.codePoint),
+              style: const TextStyle(fontFamily: 'MaterialIcons'),
+            ),
+          TextSpan(text: ticked ? ' $text' : text),
+        ],
         style: TextStyle(
           color: foreground,
           fontSize: fontSize,
           fontWeight: FontWeight.w600,
+          fontFamily: 'Roboto',
         ),
       ),
       textAlign: TextAlign.center,

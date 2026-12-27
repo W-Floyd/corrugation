@@ -13,6 +13,7 @@ import 'label_link.dart';
 import 'label_tracker.dart';
 import 'look_alikes.dart';
 import 'photo.dart';
+import 'platform.dart';
 import 'record_store.dart';
 import 'settings.dart';
 import 'suggestions.dart';
@@ -111,7 +112,7 @@ class _FinderPageState extends State<FinderPage>
   }
 
   Future<void> _askForCamera() async {
-    final allowed = (await Permission.camera.request()).isGranted;
+    final allowed = await askForCamera();
     if (mounted) setState(() => _cameraAllowed = allowed);
   }
 
@@ -177,7 +178,7 @@ class _FinderPageState extends State<FinderPage>
     _camera.seek(const []);
     _lookAlikes.clear();
     _lookError = null;
-    if (target == null || target.photos.isEmpty) return;
+    if (!canSpotLookAlikes || target == null || target.photos.isEmpty) return;
     try {
       final photos = await Future.wait(
         target.photos.take(3).map(widget.store.api.photo),
@@ -246,7 +247,9 @@ class _FinderPageState extends State<FinderPage>
     final record = label == null ? null : _inventory?.resolve(label.link);
     if (record != null) {
       _showBox(record);
-    } else if (_cameraAllowed == true && _cameraError == null) {
+    } else if (_cameraAllowed == true &&
+        _cameraError == null &&
+        _camera.canFocus) {
       final at = details.localPosition;
       _camera.focus(Offset(at.dx / _view.width, at.dy / _view.height));
       setState(() => _focus = (at: at, key: UniqueKey()));
@@ -444,6 +447,7 @@ class _FinderPageState extends State<FinderPage>
                 else
                   const Spacer(),
                 _zoomReset(),
+                _stats(),
                 if (_targets.isNotEmpty) _status(),
               ],
             ),
@@ -463,10 +467,32 @@ class _FinderPageState extends State<FinderPage>
         onLookError: (e) => setState(() => _lookError = e),
       );
     }
-    return Center(
+    if (_cameraError case final problem?) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 16,
+            children: [
+              Text(
+                problem,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white),
+              ),
+              FilledButton(
+                onPressed: () => setState(() => _cameraError = null),
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return const Center(
       child: FilledButton(
-        onPressed: _cameraError == null ? openAppSettings : null,
-        child: Text(_cameraError ?? 'Allow the camera in settings'),
+        onPressed: openAppSettings,
+        child: Text('Allow the camera in settings'),
       ),
     );
   }
@@ -480,6 +506,25 @@ class _FinderPageState extends State<FinderPage>
             label: Text('${zoom.toStringAsFixed(1)}×'),
             tooltip: 'Reset zoom',
             onPressed: () => _camera.setZoom(1),
+          ),
+  );
+
+  Widget _stats() => ValueListenableBuilder(
+    valueListenable: _camera.stats,
+    builder: (context, stats, _) => stats == null
+        ? const SizedBox.shrink()
+        : DecoratedBox(
+            decoration: BoxDecoration(
+              color: Colors.black87,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Text(
+                stats,
+                style: const TextStyle(color: Colors.white, fontSize: 12),
+              ),
+            ),
           ),
   );
 
@@ -565,13 +610,14 @@ class _FinderPageState extends State<FinderPage>
           ?.ref!
           .trim(),
     ].join(' or ');
-    final recognisable = only.photos.isNotEmpty && _lookError == null;
+    final recognisable =
+        canSpotLookAlikes && only.photos.isNotEmpty && _lookError == null;
     return switch ((recognisable, labels.isNotEmpty)) {
       (true, true) => 'Not in view – look for label $labels, or the item',
       (false, true) => 'Not in view – look for label $labels',
       (true, false) => 'Not spotted yet – pan slowly, or move closer',
       (false, false) =>
-        only.photos.isEmpty
+        canSpotLookAlikes && only.photos.isEmpty
             ? 'It has no label or photo to find it by'
             : 'It has no label to look for',
     };

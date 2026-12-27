@@ -13,6 +13,7 @@ import 'record_store.dart';
 import 'server_page.dart';
 import 'session.dart';
 import 'settings.dart';
+import 'trials.dart';
 
 typedef _Field = ({
   String key,
@@ -391,6 +392,22 @@ class _SettingsPageState extends State<SettingsPage> {
                               path: '/settings',
                             ),
                           ),
+                          if (hasLabelCamera && labelCameraOnTrial)
+                            ValueListenableBuilder(
+                              valueListenable: findOnTrial,
+                              builder: (context, on, _) => SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                secondary: const Icon(Icons.view_in_ar),
+                                title: const Text(
+                                  'Find with camera (experimental)',
+                                ),
+                                subtitle: const Text(
+                                  'Finds labelled boxes. Only on this device',
+                                ),
+                                value: on,
+                                onChanged: setFindOnTrial,
+                              ),
+                            ),
                           if (_server case final server?)
                             ..._own(server)
                           else if (_loadError case final error?) ...[

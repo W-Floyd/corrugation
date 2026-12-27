@@ -27,25 +27,28 @@ void main() {
     ),
   );
 
-  final cases = <({
-    String name,
-    String Function(Record)? nameOf,
-    String shows,
-    String hides,
-  })>[
-    (
-      name: 'falls back to the reference number with no resolver',
-      nameOf: null,
-      shows: '#5',
-      hides: 'Cordless drill',
-    ),
-    (
-      name: 'uses the suggested title for a blank child',
-      nameOf: (r) => r.id == 5 ? 'Cordless drill' : r.name,
-      shows: 'Cordless drill',
-      hides: '#5',
-    ),
-  ];
+  final cases =
+      <
+        ({
+          String name,
+          String Function(Record)? nameOf,
+          String shows,
+          String hides,
+        })
+      >[
+        (
+          name: 'falls back to the reference number with no resolver',
+          nameOf: null,
+          shows: '#5',
+          hides: 'Cordless drill',
+        ),
+        (
+          name: 'uses the suggested title for a blank child',
+          nameOf: (r) => r.id == 5 ? 'Cordless drill' : r.name,
+          shows: 'Cordless drill',
+          hides: '#5',
+        ),
+      ];
 
   for (final c in cases) {
     testWidgets('Contains ${c.name}', (tester) async {

@@ -39,6 +39,9 @@ rm -rf ../dist/app && cp -R build/web ../dist/app
   - Tap to focus there for 10 seconds, and have Find look there.
   - Hold on something to search for items that look like it. Zoom in on small things first.
   - To read labels from further away, pinch to zoom or print bigger QR codes.
+- **Find in browsers** (experimental, over https): turn it on in settings, per device. It reads labels
+  and searches for what you hold on, but doesn't point out look-alikes. The line at the bottom shows
+  what the camera gives and how fast it is read.
 - **Print labels**: QR labels for new boxes, or for what is in a container. The server draws them
   (`backend/labels`), so the existing site prints the same.
 - **Webcam** (desktop browsers, over https): takes photos wherever a phone would use its camera. Rotate
@@ -70,6 +73,9 @@ Without it, use "Sign in without the browser", where passkeys don't work.
   guesses, at each quarter, and where colours match, as the model all but ignores colour. After a
   near miss it focuses there and looks closer still. A lantern 1/14 as wide as the view was found in
   all 27 places tried within ten looks; by looking at the whole view alone, in none.
+- In browsers `label_camera_web.dart` stands in for `LabelCamera.kt`, with `web/label_reader.js`
+  decoding in workers. `web/zxing/` is [zxing-wasm](https://github.com/Sec-ant/zxing-wasm) 3.1.9:
+  `dist/iife/reader/index.js` as `reader.js`, and `dist/reader/zxing_reader.wasm`.
 - The model is DINOv2 (Apache 2.0), run on the phone at 0.3 to 0.8 s a look on a Pixel 10 Pro. The
   build downloads it and checks its hash.
 
@@ -84,4 +90,4 @@ Without it, use "Sign in without the browser", where passkeys don't work.
 - `permission_handler` stays on 12.x, as 13 needs Android SDK 37; `desktop_drop` on 0.8.x, as 0.9
   needs a newer Flutter.
 - On plain-http servers the site's own camera and OIDC login don't work (browser secure-context
-  rules); Find does.
+  rules); Find does on Android.

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:pdf/pdf.dart';
@@ -8,6 +9,7 @@ import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'label_camera.dart';
 import 'place.dart';
 import 'session.dart';
 import 'site_page.dart';
@@ -18,7 +20,31 @@ void initPlatform() {}
 /// The server, where there is no choice of one.
 Uri? get fixedServer => null;
 
-final canFindByCamera = Platform.isAndroid;
+final hasLabelCamera = Platform.isAndroid;
+
+/// Whether the user has to turn it on first.
+const labelCameraOnTrial = false;
+
+/// Whether it can point out what looks like an item.
+const canSpotLookAlikes = true;
+
+Future<bool> askForCamera() async =>
+    (await Permission.camera.request()).isGranted;
+
+Widget labelCameraView({
+  required void Function(CameraCall) onCreated,
+  required void Function(String event, Object? arguments) onEvent,
+}) => AndroidView(
+  viewType: 'corrugation/label_camera',
+  hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+  onPlatformViewCreated: (id) {
+    final channel = MethodChannel('corrugation/label_camera/$id')
+      ..setMethodCallHandler(
+        (call) async => onEvent(call.method, call.arguments),
+      );
+    onCreated(channel.invokeMethod<Object?>);
+  },
+);
 
 /// Whether a photo can be taken without an app of the system's own.
 const hasWebcam = false;

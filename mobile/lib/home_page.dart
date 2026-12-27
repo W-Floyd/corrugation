@@ -26,6 +26,7 @@ import 'session.dart';
 import 'settings.dart';
 import 'settings_page.dart';
 import 'suggestions.dart';
+import 'trials.dart';
 
 /// Browses and searches the records.
 class HomePage extends StatefulWidget {
@@ -67,6 +68,7 @@ class _HomePageState extends State<HomePage> {
     _store,
     _search,
     _suggestions,
+    findOnTrial,
     widget.router,
     widget.session,
   ]);
