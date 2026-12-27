@@ -7,6 +7,7 @@ import 'api.dart';
 import 'commands.dart';
 import 'discard.dart';
 import 'inventory.dart';
+import 'label_list.dart';
 import 'new_photo.dart';
 import 'photo.dart';
 import 'photo_drop.dart';
@@ -57,6 +58,7 @@ class _EditPageState extends State<EditPage> {
   final _removed = <int>{};
   late final List<NewPhoto> _added = [...widget.photos];
 
+  late final _refFocus = FocusNode(onKeyEvent: _onRefKey);
   int? _nextRef;
   bool _saving = false;
 
@@ -89,6 +91,37 @@ class _EditPageState extends State<EditPage> {
   bool get _refTaken =>
       widget.store.inventory?.refTaken(_ref.text, except: _record?.id) ?? false;
 
+  /// The next number, or the next after the prefix typed.
+  String? get _readyRef => _ref.text.isEmpty
+      ? _nextRef?.toString()
+      : nextWithPrefix(
+          _ref.text,
+          widget.store.inventory?.refs(except: _record?.id) ?? const [],
+        );
+
+  void _useRef(String ref) => _ref.value = TextEditingValue(
+    text: ref,
+    selection: TextSelection.collapsed(offset: ref.length),
+  );
+
+  /// Tab completes a prefix. An empty field is only passed through, as it may be left blank.
+  KeyEventResult _onRefKey(FocusNode _, KeyEvent event) {
+    final keys = HardwareKeyboard.instance;
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.tab ||
+        keys.isShiftPressed ||
+        keys.isControlPressed ||
+        keys.isAltPressed ||
+        keys.isMetaPressed ||
+        _ref.text.isEmpty) {
+      return KeyEventResult.ignored;
+    }
+    final ready = _readyRef;
+    if (ready == null) return KeyEventResult.ignored;
+    _useRef(ready);
+    return KeyEventResult.handled;
+  }
+
   bool get _canSave => !_saving && !_refTaken;
 
   @override
@@ -113,6 +146,7 @@ class _EditPageState extends State<EditPage> {
     for (final text in [_title, _ref, _quantity, _description]) {
       text.dispose();
     }
+    _refFocus.dispose();
     super.dispose();
   }
 
@@ -269,6 +303,7 @@ class _EditPageState extends State<EditPage> {
     warnOnLeaving(_changed);
     final inventory = widget.store.inventory;
     final parent = inventory?[_before.parentId ?? 0];
+    final readyRef = _readyRef;
     final hasPhoto = _added.isNotEmpty || _photos.length > _removed.length;
     return PopScope(
       canPop: !_changed && !_saving,
@@ -391,6 +426,7 @@ class _EditPageState extends State<EditPage> {
                             const SizedBox(height: 16),
                             TextField(
                               controller: _ref,
+                              focusNode: _refFocus,
                               autocorrect: false,
                               textInputAction: TextInputAction.next,
                               decoration: InputDecoration(
@@ -399,14 +435,12 @@ class _EditPageState extends State<EditPage> {
                                     ? 'If blank, a code in the photos is used'
                                     : null,
                                 errorText: _refTaken ? 'Already in use' : null,
-                                suffixIcon:
-                                    _ref.text.isEmpty && _nextRef != null
-                                    ? TextButton(
-                                        onPressed: () =>
-                                            _ref.text = '$_nextRef',
-                                        child: Text('Use $_nextRef'),
-                                      )
-                                    : null,
+                                suffixIcon: readyRef == null
+                                    ? null
+                                    : TextButton(
+                                        onPressed: () => _useRef(readyRef),
+                                        child: Text('Use $readyRef'),
+                                      ),
                                 border: const OutlineInputBorder(),
                               ),
                             ),

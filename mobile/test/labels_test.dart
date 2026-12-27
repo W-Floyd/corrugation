@@ -45,6 +45,24 @@ void main() {
     test('after $refs', () => expect(nextInSeries(refs), want));
   }
 
+  const prefixes = <(String, List<String>, String?)>[
+    ('CZM', ['CZM2', 'CZM17', 'CZM9', 'X99'], 'CZM18'),
+    (' czm ', ['CZM17'], 'CZM18'),
+    ('A-', ['A-009', 'A3'], 'A-010'),
+    // Another series, only part of one, or a number already.
+    ('CZ', ['CZM17'], null),
+    ('CZM', ['CZMX17', 'ACZM5', 'CZM'], null),
+    ('CZM1', ['CZM17'], null),
+    ('CZM17', ['CZM17'], null),
+    ('', ['17'], null),
+  ];
+  for (final (prefix, refs, want) in prefixes) {
+    test(
+      'after "$prefix" in $refs',
+      () => expect(nextWithPrefix(prefix, refs), want),
+    );
+  }
+
   test('adds what is not there yet', () {
     expect(
       addLabels('A1\n', [(code: 'A1', text: null), (code: 'B', text: 't')]),

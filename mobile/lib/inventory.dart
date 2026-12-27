@@ -213,6 +213,12 @@ class Inventory {
       ref.trim().isNotEmpty &&
       _byId.values.any((r) => r.id != except && r.ref == ref.trim());
 
+  /// Every reference number but [except]'s.
+  Iterable<String> refs({int? except}) => [
+    for (final r in _byId.values)
+      if (r.id != except) ?r.ref,
+  ];
+
   /// Whether [r] can be moved into [id], which it isn't in already; 0 is the top level.
   bool canHold(int id, Record r) =>
       id != r.id &&

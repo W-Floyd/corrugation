@@ -1,4 +1,5 @@
 import 'inventory.dart';
+import 'label_link.dart';
 
 // Mirrors frontend/src/labels.ts.
 
@@ -57,6 +58,22 @@ String nextInSeries(Iterable<String> refs) {
     (a, b) => int.parse(b) > int.parse(a) ? b : a,
   );
   return runOfCodes('${best.key}$highest', 2)[1];
+}
+
+/// The code after the highest that is [prefix] and a number; null if there are none. Ignores
+/// case, as links to records do.
+String? nextWithPrefix(String prefix, Iterable<String> refs) {
+  final wanted = normalizeRef(prefix);
+  if (wanted.isEmpty) return null;
+  RegExpMatch? highest;
+  for (final ref in refs) {
+    final m = _numbered.firstMatch(ref.trim());
+    if (m == null || normalizeRef(m[1]!) != wanted) continue;
+    if (highest == null || int.parse(m[2]!) > int.parse(highest[2]!)) {
+      highest = m;
+    }
+  }
+  return highest == null ? null : runOfCodes(highest[0]!, 2)[1];
 }
 
 /// Labels for the records that have a reference number, which the QR code leads to.

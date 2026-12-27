@@ -4,6 +4,7 @@ import { useRecordsStore } from "@/stores/records";
 import { useCameraStore } from "@/stores/camera";
 import { useToastsStore } from "@/stores/toasts";
 import { api } from "@/api";
+import { nextWithPrefix } from "@/labels";
 import type { BackendRecord } from "@/api/types";
 import KbdHint from "@/components/KbdHint.vue";
 import ArtifactImage from "@/components/ArtifactImage.vue";
@@ -205,6 +206,23 @@ const refTaken = computed(() => {
     (e) => e.ID !== props.appRecord.ID && e.ReferenceNumber === v,
   );
 });
+
+const readyRef = computed(() =>
+  editMode.value
+    ? nextWithPrefix(
+        localRecord.value.ReferenceNumber ?? "",
+        recordsStore.allRecords
+          .filter((r) => r.ID !== props.appRecord.ID)
+          .map((r) => r.ReferenceNumber ?? ""),
+      )
+    : undefined,
+);
+
+const completeRef = (e: Event): void => {
+  if (!readyRef.value) return;
+  e.preventDefault();
+  localRecord.value.ReferenceNumber = readyRef.value;
+};
 
 watch(editMode, async (on) => {
   if (on) {
@@ -1043,7 +1061,7 @@ defineExpose({ cardEl });
             ref="nameInputEl"
             type="text"
             v-model="localRecord.Title"
-            class="rounded-sm bg-white ring-1 dark:bg-gray-900"
+            class="min-w-0 rounded-sm bg-white ring-1 dark:bg-gray-900"
             placeholder="Name"
           />
           <AlertIcon
@@ -1061,7 +1079,18 @@ defineExpose({ cardEl });
             v-model="localRecord.ReferenceNumber"
             class="w-16 rounded-sm bg-white font-mono ring-1 dark:bg-gray-900"
             :placeholder="nextRefPlaceholder ?? 'Ref#'"
+            @keydown.tab.exact="completeRef"
           />
+          <button
+            v-if="readyRef"
+            type="button"
+            class="shrink-0 cursor-pointer rounded-sm px-2 text-sm ring-1 hover:bg-gray-200 dark:hover:bg-gray-700"
+            title="Tab"
+            @mousedown.prevent
+            @click="completeRef"
+          >
+            Use {{ readyRef }}
+          </button>
           <span v-if="refTaken || nameRefMismatch" class="relative flex">
             <AlertIcon
               class="shrink-0 self-center text-yellow-500"

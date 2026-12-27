@@ -6,6 +6,7 @@ import { useRecordsStore } from "@/stores/records";
 import { useCameraStore } from "@/stores/camera";
 import { useToastsStore } from "@/stores/toasts";
 import { api } from "@/api";
+import { nextWithPrefix } from "@/labels";
 
 const recordsStore = useRecordsStore();
 const cameraStore = useCameraStore();
@@ -46,6 +47,19 @@ const refTaken = computed(() => {
     (e) => e.ReferenceNumber === v,
   );
 });
+
+const readyRef = computed(() =>
+  nextWithPrefix(
+    referenceNumber.value,
+    recordsStore.allRecords.map((r) => r.ReferenceNumber ?? ""),
+  ),
+);
+
+const completeRef = (e: Event): void => {
+  if (!readyRef.value) return;
+  e.preventDefault();
+  referenceNumber.value = readyRef.value;
+};
 
 watch(
   () => props.visible,
@@ -181,7 +195,18 @@ const handleCameraOpen = async (): Promise<void> => {
                 class="rounded-sm bg-white px-2 py-1 ring-1 dark:bg-gray-900"
                 :placeholder="String(nextRefNumber)"
                 @keydown.enter.prevent="handleSubmit"
+                @keydown.tab.exact="completeRef"
               />
+              <button
+                v-if="readyRef"
+                type="button"
+                class="shrink-0 cursor-pointer rounded-sm px-2 text-sm ring-1 hover:bg-gray-200 dark:hover:bg-gray-700"
+                title="Tab"
+                @mousedown.prevent
+                @click="completeRef"
+              >
+                Use {{ readyRef }}
+              </button>
               <AlertIcon
                 v-if="refTaken"
                 class="shrink-0 text-yellow-500"

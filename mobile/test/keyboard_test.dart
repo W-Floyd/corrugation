@@ -297,4 +297,31 @@ void main() {
       }
     });
   }
+
+  // What is typed as a reference number, what Tab makes of it, and whether it stays there.
+  for (final (typed, want, stays) in [
+    ('CZM', 'CZM2', true),
+    ('czm', 'CZM2', true),
+    ('X', 'X', false),
+    ('CZM7', 'CZM7', false),
+    ('', '', false),
+  ]) {
+    testWidgets('Tab after "$typed" gives "$want"', (tester) async {
+      await open(tester, link: {'r': '4'});
+      await press(tester, 'E');
+      final field = find.widgetWithText(TextField, 'Reference number');
+      await tester.tap(field);
+      await tester.enterText(field, typed);
+      await tester.pump();
+      final text = tester.widget<TextField>(field);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(text.controller!.text, want);
+      expect(text.focusNode!.hasPrimaryFocus, stays);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(text.controller!.text, want);
+      expect(text.focusNode!.hasPrimaryFocus, isFalse);
+    });
+  }
 }

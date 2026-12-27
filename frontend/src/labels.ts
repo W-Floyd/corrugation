@@ -56,6 +56,25 @@ export function nextInSeries(refs: string[]): string {
   return runOfCodes(best[0] + highest, 2)[1] ?? "";
 }
 
+/**
+ * The code after the highest that is `prefix` and a number; undefined if there are none. Ignores
+ * case, as links to records do.
+ */
+export function nextWithPrefix(
+  prefix: string,
+  refs: string[],
+): string | undefined {
+  const wanted = prefix.trim().toLowerCase();
+  if (!wanted) return undefined;
+  let highest: RegExpExecArray | undefined;
+  for (const ref of refs) {
+    const m = numbered.exec(ref.trim());
+    if (m?.[1]?.trim().toLowerCase() !== wanted) continue;
+    if (!highest || Number(m[2]) > Number(highest[2])) highest = m;
+  }
+  return highest && runOfCodes(highest[0], 2)[1];
+}
+
 /** Labels for the records that have a reference number, which the QR code leads to. */
 export function labelsFor(records: BackendRecord[], names: boolean): Label[] {
   return records.flatMap((r) => {
