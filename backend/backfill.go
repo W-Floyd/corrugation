@@ -164,8 +164,11 @@ func backfillArtifactOwners() (err error) {
 	return
 }
 
+// attachedArtifacts leaves out previews, which are ownerless artifacts of their own that nothing searches.
+const attachedArtifacts = "record_id IN (SELECT id FROM records WHERE deleted_at IS NULL)"
+
 func backfillArtifactEmbeddings() (err error) {
-	artifacts, err := gorm.G[Artifact](db).Select("id, owner_id").Find(dbCtx)
+	artifacts, err := gorm.G[Artifact](db).Select("id, owner_id").Where(attachedArtifacts).Find(dbCtx)
 	if err != nil {
 		Log.Errorw("backfill: failed to fetch artifacts", "error", err)
 		return

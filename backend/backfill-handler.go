@@ -37,6 +37,7 @@ func GetBackfillPreview(ctx context.Context, _ *struct{}) (output *struct{ Body 
 		return
 	}
 	if err = db.Model(&Artifact{}).
+		Where(attachedArtifacts).
 		Where("id NOT IN (SELECT DISTINCT artifact_id FROM embeddings WHERE artifact_id IS NOT NULL AND deleted_at IS NULL)").
 		Count(&p.Artifacts).Error; err != nil {
 		return

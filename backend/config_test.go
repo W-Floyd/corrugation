@@ -723,6 +723,7 @@ func TestCfgBackfillPreviewCounts(t *testing.T) {
 	}
 	art1 := cfgMkArtifact(t, &embedded.ID, nil)
 	cfgMkArtifact(t, &pending.ID, nil)
+	cfgMkArtifact(t, nil, nil) // a preview: never counted
 	if err := saveEmbedding(nil, &art1.ID, Embeddings{0, 1}, "m", "y"); err != nil {
 		t.Fatal(err)
 	}
@@ -881,6 +882,12 @@ func TestCfgBackfillArtifacts(t *testing.T) {
 	anon := cfgMkArtifact(t, &orphanRec.ID, nil)
 	done := cfgMkArtifact(t, &orphanRec.ID, nil)
 	saveEmbedding(nil, &done.ID, Embeddings{1}, "g-img", "img")
+	preview := cfgMkArtifact(t, nil, nil)
+	db.Model(&owned).Update("small_preview_id", preview.ID)
+	lostPreview := cfgMkArtifact(t, nil, nil) // of a photo since deleted
+	goneRec := cfgMkRecord(t, "gone", &alice.ID)
+	gone := cfgMkArtifact(t, &goneRec.ID, &alice.ID)
+	db.Delete(&goneRec)
 
 	if err := Backfill(BackfillFlags{ArtifactOwners: true}); err != nil {
 		t.Fatal(err)
@@ -900,8 +907,12 @@ func TestCfgBackfillArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	jobs := cfgJobs(t, JobTypeArtifact)
-	if _, ok := jobs[done.ID]; ok {
-		t.Error("already-embedded artifact enqueued")
+	for name, id := range map[string]uint{
+		"already embedded": done.ID, "preview": preview.ID, "lost preview": lostPreview.ID, "deleted record's": gone.ID,
+	} {
+		if _, ok := jobs[id]; ok {
+			t.Errorf("%s artifact enqueued", name)
+		}
 	}
 	if j := jobs[anon.ID]; j.EmbedModel != "g-img" || j.OwnerID != nil {
 		t.Errorf("anon job %+v", j)
