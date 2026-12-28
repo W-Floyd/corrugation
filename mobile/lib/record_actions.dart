@@ -89,8 +89,7 @@ class RecordActions {
   Future<void> _sendItem(int parent, NewItem item) async {
     final upload = store.uploads.add(item.fields, item.photos);
     final here = {if (parent != 0) 'r': '$parent'};
-    if (parent != _here ||
-        const ['q', 'like', 'photo'].any(router.query.containsKey)) {
+    if (parent != _here || _searching) {
       router.open(here);
     }
     final since = router.query;
@@ -99,6 +98,9 @@ class RecordActions {
       router.replace({...here, 'i': '$id'});
     }
   }
+
+  bool get _searching =>
+      const ['q', 'like', 'photo'].any(router.query.containsKey);
 
   /// Whether nothing covers the page.
   bool get _showing =>
@@ -263,6 +265,13 @@ class RecordActions {
         _say(
           'Moved ${record.name} to ${_nameOf(to)}',
           action: undo == null ? null : ('Undo', () => _move(record, undo)),
+          // Where there may be more to move.
+          also: undo == null || (undo == _here && !_searching)
+              ? null
+              : (
+                  'Back to ${_nameOf(undo)}',
+                  () => router.open({if (undo != 0) 'r': '$undo'}),
+                ),
         );
       });
 
@@ -369,13 +378,43 @@ class RecordActions {
     }
   }
 
-  void _say(String text, {(String, VoidCallback)? action, bool stay = false}) {
+  void _say(
+    String text, {
+    (String, VoidCallback)? action,
+    (String, VoidCallback)? also,
+    bool stay = false,
+  }) {
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
+    final messenger = ScaffoldMessenger.of(context);
+    messenger
       ..clearSnackBars()
       ..showSnackBar(
         SnackBar(
-          content: Text(text),
+          content: switch (also) {
+            (final label, final onPressed) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(text),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: Theme.of(
+                      context,
+                    ).colorScheme.inversePrimary,
+                    padding: EdgeInsets.zero,
+                  ),
+                  onPressed: () {
+                    messenger.hideCurrentSnackBar();
+                    onPressed();
+                  },
+                  icon: const Icon(Icons.arrow_back),
+                  label: Text(label),
+                ),
+              ],
+            ),
+            null => Text(text),
+          },
+          duration: Duration(seconds: also == null ? 4 : 8),
           persist: stay,
           action: switch (action) {
             (final label, final onPressed) => SnackBarAction(

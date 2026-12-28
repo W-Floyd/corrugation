@@ -476,6 +476,8 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await settle(tester);
     expect(find.text('Moved Tool box to Kitchen'), findsOneWidget);
+    // It is what shows.
+    expect(find.textContaining('Back to'), findsNothing);
     await tap(tester, find.text('Undo'));
     expect(server.writes, [
       'PATCH /api/record/2 {"ParentID":4}',
@@ -483,6 +485,18 @@ void main() {
     ]);
     expect(find.text('Tool box'), findsOneWidget);
     // The snack bar's own clean-up must not outlast the test.
+    await settle(tester);
+  });
+
+  testWidgets('moving what shows offers the way back', (tester) async {
+    await open(tester, link: {'r': '2'}, before: () => recentHomes.add(4));
+    await tap(tester, find.byTooltip('About Tool box'));
+    await tap(tester, find.text('Move'));
+    await tap(tester, find.widgetWithText(ListTile, 'Kitchen'));
+    expect(find.text('Undo'), findsOneWidget);
+    await tap(tester, find.text('Back to Garage'));
+    expect(router.query, {'r': '1'});
+    expect(find.text('Undo'), findsNothing);
     await settle(tester);
   });
 
@@ -593,6 +607,8 @@ void main() {
       }
       await tap(tester, find.text(offer));
       expect(server.writes, ['PATCH /api/record/$found {"ParentID":$place}']);
+      await tap(tester, find.text('Back to Tool box'));
+      expect(router.query, {'r': '2'});
       await settle(tester);
     });
   }
