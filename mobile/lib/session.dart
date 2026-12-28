@@ -43,7 +43,7 @@ class Session extends ChangeNotifier {
   Future<void> start() async {
     if (_token != null) {
       _set(SessionState.ready);
-      return _identify();
+      return identify();
     }
     _set(SessionState.checking);
     try {
@@ -81,10 +81,12 @@ class Session extends ChangeNotifier {
     if (_token != null || state == SessionState.ready) signOut();
   }
 
-  /// Only for show, so failing is fine.
-  Future<void> _identify() async {
+  /// Only for show, so failing is fine: Settings, which shows it, asks again.
+  Future<void> identify() async {
+    final token = _token;
     try {
       final me = await api.me();
+      if (token != _token) return;
       username = me.username;
       admin = me.admin;
       _set(state);

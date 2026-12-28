@@ -60,11 +60,14 @@ class _SettingsPageState extends State<SettingsPage> {
     for (final text in _texts.values) {
       text.addListener(_update);
     }
+    widget.session.addListener(_update);
+    widget.session.identify();
     _load();
   }
 
   @override
   void dispose() {
+    widget.session.removeListener(_update);
     for (final text in _texts.values) {
       text.dispose();
     }

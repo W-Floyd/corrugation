@@ -154,15 +154,21 @@ void main() {
     expect(server.writes, ['DELETE /api/embeddings/user']);
   });
 
-  for (final admin in [false, true]) {
-    testWidgets('${admin ? 'offers' : 'keeps from'} others what admins do', (
-      tester,
-    ) async {
-      server.admin = admin;
-      await open(tester);
+  for (final (what, atStart, inSettings, offered) in [
+    ('keeps from others what admins do', false, false, false),
+    ('offers admins what they do', true, true, true),
+    // As when it couldn’t be asked at the start.
+    ('offers it to who turns out to be an admin', false, true, true),
+  ]) {
+    testWidgets(what, (tester) async {
+      server.admin = atStart;
+      await openHome(tester, server);
+      server.admin = inSettings;
+      await tap(tester, find.byTooltip('Menu'));
+      await tap(tester, find.text('Settings'));
       expect(find.text('API keys'), findsOneWidget);
       for (final page in ['Server settings', 'Users']) {
-        expect(find.text(page), admin ? findsOneWidget : findsNothing);
+        expect(find.text(page), offered ? findsOneWidget : findsNothing);
       }
     });
   }
