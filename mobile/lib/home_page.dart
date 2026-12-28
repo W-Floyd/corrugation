@@ -17,6 +17,7 @@ import 'place.dart';
 import 'platform.dart';
 import 'new_photo.dart';
 import 'photo_drop.dart';
+import 'recents.dart';
 import 'record_actions.dart';
 import 'record_card.dart';
 import 'record_details.dart';
@@ -193,11 +194,28 @@ class _HomePageState extends State<HomePage> {
       ..start();
     _search.addListener(_followList);
     _store.uploads.addListener(_followUploads);
-    _lifecycle = AppLifecycleListener(onResume: _store.resume);
+    _lifecycle = AppLifecycleListener(
+      onResume: _store.resume,
+      // It may be closed without another word.
+      onHide: () => rememberPlace(_place.id),
+    );
     _actions.recoverPhotos();
   }
 
   late Uri _address;
+
+  /// Where [_stay] is being timed.
+  int _stayingIn = 0;
+  Timer? _stay;
+
+  /// Remembers the container showing, unless it is only passed through.
+  void _followPlace() {
+    final id = _place.id;
+    if (id == _stayingIn) return;
+    _stayingIn = id;
+    _stay?.cancel();
+    _stay = Timer(const Duration(seconds: 3), () => rememberPlace(id));
+  }
 
   void _followAddress() {
     if (_address == widget.session.address) return;
@@ -211,6 +229,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _stay?.cancel();
     _autoScroll?.stopAutoScroll();
     _router.removeListener(_follow);
     widget.session.removeListener(_followAddress);
@@ -229,6 +248,7 @@ class _HomePageState extends State<HomePage> {
   /// Keeps the search in step with the link showing.
   void _follow() {
     if (_store.inventory == null) return;
+    _followPlace();
     if (_text.text.trim() != _query) {
       // Not while typing: what is typed reaches the link a moment later.
       if (!(_debounce?.isActive ?? false)) _text.text = _query;
@@ -853,10 +873,37 @@ class _HomePageState extends State<HomePage> {
         onDetails: _showDetails,
         onDrop: _actions.moveInto,
       ),
+      if (place.id == 0 && !_search.active) ?_recents(),
       ..._notices(place),
       Expanded(child: _body(place)),
     ],
   );
+
+  /// Ways back to where time was last spent.
+  Widget? _recents() {
+    final inventory = _store.inventory;
+    final places = [for (final id in recentPlaces) ?inventory?[id]];
+    if (places.isEmpty) return null;
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(
+          spacing: 8,
+          children: [
+            for (final r in places)
+              ActionChip(
+                avatar: const Icon(Icons.history),
+                label: Text(_suggestions.nameFor(r) ?? r.name),
+                tooltip: 'In ${pathOf(inventory!.containersOf(r.id))}',
+                onPressed: () => _openContainer(r.id),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 
   /// The details of what is highlighted, or else of where this is.
   Widget _pane(Place place) {

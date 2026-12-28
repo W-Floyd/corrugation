@@ -9,7 +9,7 @@ import 'label_pick.dart';
 import 'move_page.dart';
 import 'new_photo.dart';
 import 'place.dart';
-import 'recent_homes.dart';
+import 'recents.dart';
 import 'record_details.dart';
 import 'record_store.dart';
 import 'trials.dart';

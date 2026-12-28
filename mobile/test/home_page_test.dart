@@ -1,4 +1,5 @@
 import 'package:corrugation/app_router.dart';
+import 'package:corrugation/recents.dart';
 import 'package:corrugation/session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,7 @@ void main() {
     Map<String, String> link = const {},
   }) async {
     server = FakeServer();
+    recentPlaces.clear();
     (:session, :router) = await openHome(tester, server, link: link);
   }
 
@@ -39,6 +41,47 @@ void main() {
     expect(await back(tester), isTrue);
     expect(find.text('Kitchen'), findsOneWidget);
     expect(await back(tester), isFalse);
+  });
+
+  for (final (what, stay, offered) in [
+    ('passed through', const Duration(seconds: 1), false),
+    ('stayed in', const Duration(seconds: 3), true),
+    ('left the app from', null, true),
+  ]) {
+    testWidgets('a container $what is offered at the top: $offered', (
+      tester,
+    ) async {
+      await open(tester, link: {'r': '2'});
+      if (stay != null) {
+        await tester.pump(stay);
+      } else {
+        for (final state in [
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+      }
+      router.open(const {});
+      await tester.pumpAndSettle();
+      final chip = find.widgetWithText(ActionChip, 'Tool box');
+      expect(chip, offered ? findsOneWidget : findsNothing);
+      if (!offered) return;
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      expect(router.query, {'r': '2'});
+      expect(chip, findsNothing);
+    });
+  }
+
+  testWidgets('a container that is gone is not offered', (tester) async {
+    await open(tester);
+    recentPlaces.addAll([99, 1]);
+    router.refresh();
+    await tester.pumpAndSettle();
+    expect(find.byType(ActionChip), findsOneWidget);
   });
 
   for (final (button, query) in [

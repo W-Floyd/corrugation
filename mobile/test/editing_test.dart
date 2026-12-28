@@ -5,7 +5,7 @@ import 'package:corrugation/app_router.dart';
 import 'package:corrugation/edit_page.dart';
 import 'package:corrugation/inventory.dart';
 import 'package:corrugation/move_page.dart';
-import 'package:corrugation/recent_homes.dart';
+import 'package:corrugation/recents.dart';
 import 'package:corrugation/record_card.dart';
 import 'package:corrugation/record_store.dart';
 import 'package:corrugation/session.dart';
@@ -59,6 +59,7 @@ void main() {
     ImagePickerPlatform.instance = picker = _Picker();
     server = FakeServer();
     recentHomes.clear();
+    recentPlaces.clear();
     before?.call();
     router = (await openHome(tester, server, link: link)).router;
   }

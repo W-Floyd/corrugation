@@ -8,14 +8,14 @@ import 'server_page.dart';
 import 'session.dart';
 import 'settings.dart';
 import 'sign_in_page.dart';
-import 'recent_homes.dart';
+import 'recents.dart';
 import 'trials.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   initPlatform();
   if (labelCameraOnTrial) await loadTrials();
-  await loadRecentHomes();
+  await loadRecents();
   final server = fixedServer;
   final settings = server == null
       ? await Settings.load()
@@ -96,7 +96,10 @@ class _CorrugationAppState extends State<CorrugationApp> {
     await settings.save();
     final moved = settings.server != _settings?.server;
     final token = moved ? await readToken(settings.server) : null;
-    if (moved) _connect(settings, token);
+    if (moved) {
+      await forgetRecents();
+      _connect(settings, token);
+    }
     _followWifi(settings);
     _settings = settings;
     // A record on one server is some other record on the next.
