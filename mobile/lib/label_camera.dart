@@ -36,6 +36,20 @@ List<Offset> _offsets(List<Object?> flat) => [
     Offset((flat[i]! as num).toDouble(), (flat[i + 1]! as num).toDouble()),
 ];
 
+/// Overlapping squares that cover [picture], as image models look only at the middle square.
+List<Rect> squaresOf(Size picture) {
+  final side = picture.shortestSide;
+  final count = (picture.longestSide / side).ceil();
+  final step = count < 2 ? 0.0 : (picture.longestSide - side) / (count - 1);
+  return [
+    for (var i = 0; i < count; i++)
+      (picture.width > picture.height
+              ? Offset(i * step, 0)
+              : Offset(0, i * step)) &
+          Size.square(side),
+  ];
+}
+
 /// Tells the camera behind a view to do something.
 typedef CameraCall =
     Future<Object?> Function(String method, [Object? arguments]);
@@ -73,6 +87,16 @@ class LabelCameraController {
       part.height,
     ]);
     return png as Uint8List? ?? (throw StateError('The camera isn’t ready'));
+  }
+
+  /// PNGs of [squaresOf] the camera's whole picture, which is more than the view shows.
+  Future<List<Uint8List>> snapAll() async {
+    final pngs = await _call
+        ?.call('snapAll')
+        // The next picture may never come.
+        .timeout(const Duration(seconds: 5));
+    return (pngs as List?)?.cast<Uint8List>() ??
+        (throw StateError('The camera isn’t ready'));
   }
 
   List<Uint8List> _sought = const [];

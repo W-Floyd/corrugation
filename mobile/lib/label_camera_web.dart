@@ -259,6 +259,8 @@ class _BrowserLabelCameraState extends State<BrowserLabelCamera> {
       case 'snap':
         final [left, top, width, height] = arguments! as List<double>;
         return _snap(Rect.fromLTWH(left, top, width, height));
+      case 'snapAll':
+        return _snapAll();
     }
     return null;
   }
@@ -335,10 +337,24 @@ class _BrowserLabelCameraState extends State<BrowserLabelCamera> {
   Future<Uint8List?> _snap(Rect part) async {
     final video = _video;
     if (video == null || video.videoWidth == 0) return null;
-    final from = Rect.fromPoints(
-      _inPicture(part.topLeft),
-      _inPicture(part.bottomRight),
+    return _cut(
+      video,
+      Rect.fromPoints(_inPicture(part.topLeft), _inPicture(part.bottomRight)),
     );
+  }
+
+  /// Null before there is a picture.
+  Future<List<Uint8List>?> _snapAll() async {
+    final video = _video;
+    if (video == null || video.videoWidth == 0) return null;
+    final picture = Size(
+      video.videoWidth.toDouble(),
+      video.videoHeight.toDouble(),
+    );
+    return squaresOf(picture).map((square) => _cut(video, square)).wait;
+  }
+
+  Future<Uint8List> _cut(web.HTMLVideoElement video, Rect from) {
     final scale = min(1.0, 1000 / from.longestSide);
     final canvas = web.document.createElement('canvas') as web.HTMLCanvasElement
       ..width = max(1, (from.width * scale).round())

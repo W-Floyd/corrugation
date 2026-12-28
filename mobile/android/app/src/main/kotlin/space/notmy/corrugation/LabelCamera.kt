@@ -2,6 +2,7 @@ package space.notmy.corrugation
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
@@ -37,6 +38,8 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.roundToInt
 
 class LabelCameraFactory(
     private val activity: FlutterActivity,
@@ -75,6 +78,9 @@ class LabelCamera(
         view.post { if (!disposed) channel.invokeMethod("lookError", problem) }
     }
     private var tappedAt = 0L
+
+    /** Waits for the next whole frame. */
+    private val wantsAll = AtomicReference<MethodChannel.Result?>()
 
     /** Which lens is in use, and how it is set. */
     @Volatile private var optics = ""
@@ -177,6 +183,7 @@ class LabelCamera(
                 .map { it.upright(rotation, image.width, image.height) }
             maybeScan(image)
             val spots = lookAlike.follow(image, view.width, view.height)
+            wantsAll.getAndSet(null)?.let { answer(it, image, rotation) }
             mapOf(
                 "width" to (if (sideways) image.height else image.width).toDouble(),
                 "height" to (if (sideways) image.width else image.height).toDouble(),
@@ -245,6 +252,10 @@ class LabelCamera(
                 val png = snap(left, top, width, height)
                 return if (png == null) result.error("snap", "The camera isn’t ready", null) else result.success(png)
             }
+            "snapAll" -> {
+                wantsAll.getAndSet(result)?.error("snap", "Asked again", null)
+                return
+            }
             "torch" -> control?.enableTorch(call.arguments as Boolean)
             else -> return result.notImplemented()
         }
@@ -279,13 +290,52 @@ class LabelCamera(
             (width * all.width).toInt().coerceIn(1, all.width - x),
             (height * all.height).toInt().coerceIn(1, all.height - y),
         )
-        // More than any image model looks at only takes longer to send.
-        val scale = minOf(1.0, SNAP_SIDE / minOf(part.width, part.height))
-        val small = if (scale == 1.0) part else Bitmap.createScaledBitmap(
-            part, (part.width * scale).toInt(), (part.height * scale).toInt(), true,
-        )
-        return ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        return png(shrink(part))
     }
+
+    private fun answer(result: MethodChannel.Result, image: ImageProxy, rotation: Int) {
+        val squares = try {
+            squares(image, rotation)
+        } catch (e: Exception) {
+            Log.e("LabelCamera", "snap failed", e)
+            view.post { result.error("snap", e.message ?: e.toString(), null) }
+            return
+        }
+        view.post { result.success(squares) }
+    }
+
+    /** Overlapping squares that cover the frame, upright, as PNGs. */
+    private fun squares(image: ImageProxy, rotation: Int): List<ByteArray> {
+        val small = shrink(image.toBitmap())
+        val all = Bitmap.createBitmap(
+            small, 0, 0, small.width, small.height, Matrix().apply { postRotate(rotation.toFloat()) }, true,
+        )
+        val side = minOf(all.width, all.height)
+        val spare = maxOf(all.width, all.height) - side
+        val count = (spare + side - 1) / side + 1
+        return List(count) { i ->
+            val at = if (count == 1) 0 else spare * i / (count - 1)
+            val wide = all.width > all.height
+            png(Bitmap.createBitmap(all, if (wide) at else 0, if (wide) 0 else at, side, side))
+        }
+    }
+
+    /** To no more than any image model looks at, as the rest only takes longer to send. */
+    private fun shrink(picture: Bitmap): Bitmap {
+        var small = picture
+        while (true) {
+            val short = minOf(small.width, small.height)
+            if (short <= SNAP_SIDE) return small
+            // Halved at most, as scaling skips pixels beyond that.
+            val scale = maxOf(0.5, SNAP_SIDE / short)
+            small = Bitmap.createScaledBitmap(
+                small, (small.width * scale).roundToInt(), (small.height * scale).roundToInt(), true,
+            )
+        }
+    }
+
+    private fun png(picture: Bitmap): ByteArray =
+        ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
 
     override fun getView(): View = view
 

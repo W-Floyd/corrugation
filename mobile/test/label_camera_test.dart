@@ -4,6 +4,24 @@ import 'package:corrugation/label_camera.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final (picture, want) in const [
+    (
+      Size(300, 400),
+      [Rect.fromLTWH(0, 0, 300, 300), Rect.fromLTWH(0, 100, 300, 300)],
+    ),
+    (
+      Size(900, 400),
+      [
+        Rect.fromLTWH(0, 0, 400, 400),
+        Rect.fromLTWH(250, 0, 400, 400),
+        Rect.fromLTWH(500, 0, 400, 400),
+      ],
+    ),
+    (Size(600, 600), [Rect.fromLTWH(0, 0, 600, 600)]),
+  ]) {
+    test('squares cover $picture', () => expect(squaresOf(picture), want));
+  }
+
   test('parseFrame reads the platform message', () {
     final frame = parseFrame({
       'width': 3000.0,

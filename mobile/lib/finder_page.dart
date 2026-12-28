@@ -277,29 +277,25 @@ class _FinderPageState extends State<FinderPage>
   Future<void> _onHold(LongPressStartDetails details) async {
     final side = _view.shortestSide * 0.45;
     final at = details.localPosition;
-    await _searchBySight([
-      Rect.fromLTWH(
-        (at.dx - side / 2).clamp(0, _view.width - side),
-        (at.dy - side / 2).clamp(0, _view.height - side),
-        side,
-        side,
-      ),
-    ]);
-  }
-
-  /// Snaps all that shows, and shows the items that look like any of it.
-  Future<void> _searchWhole() {
-    // Image models look only at the middle square of a photo, so it takes several to miss nothing.
-    final side = _view.shortestSide;
-    final count = (_view.longestSide / side).ceil();
-    final step = count < 2 ? 0.0 : (_view.longestSide - side) / (count - 1);
-    return _searchBySight([
-      for (var i = 0; i < count; i++)
-        (_view.width > _view.height
-                ? Offset(i * step, 0)
-                : Offset(0, i * step)) &
-            Size.square(side),
-    ]);
+    final part = Rect.fromLTWH(
+      (at.dx - side / 2).clamp(0, _view.width - side),
+      (at.dy - side / 2).clamp(0, _view.height - side),
+      side,
+      side,
+    );
+    await _searchBySight(
+      part,
+      () async => [
+        await _camera.snap(
+          Rect.fromLTWH(
+            part.left / _view.width,
+            part.top / _view.height,
+            part.width / _view.width,
+            part.height / _view.height,
+          ),
+        ),
+      ],
+    );
   }
 
   bool get _canSnap =>
@@ -308,24 +304,17 @@ class _FinderPageState extends State<FinderPage>
       _inventory != null &&
       _snap == null;
 
-  /// Finds what looks like any of [parts] of the view.
-  Future<void> _searchBySight(List<Rect> parts) async {
+  /// Finds what looks like any of the photos that [take] gets, marking [part] of the view meanwhile.
+  Future<void> _searchBySight(
+    Rect part,
+    Future<List<Uint8List>> Function() take,
+  ) async {
     if (!_canSnap) return;
     _queryFocus.unfocus();
     HapticFeedback.mediumImpact();
-    setState(() => _snap = parts.reduce((a, b) => a.expandToInclude(b)));
+    setState(() => _snap = part);
     try {
-      final photos = [
-        for (final part in parts)
-          await _camera.snap(
-            Rect.fromLTWH(
-              part.left / _view.width,
-              part.top / _view.height,
-              part.width / _view.width,
-              part.height / _view.height,
-            ),
-          ),
-      ];
+      final photos = await take();
       if (!mounted) return;
       final found = _lookingLike(photos)..ignore();
       final open = await showModalBottomSheet<Map<String, String>>(
@@ -532,7 +521,12 @@ class _FinderPageState extends State<FinderPage>
                       child: FloatingActionButton(
                         heroTag: null,
                         tooltip: 'Search by what the camera sees',
-                        onPressed: _canSnap ? _searchWhole : null,
+                        onPressed: _canSnap
+                            ? () => _searchBySight(
+                                Offset.zero & _view,
+                                _camera.snapAll,
+                              )
+                            : null,
                         child: const Icon(Icons.image_search),
                       ),
                     ),
