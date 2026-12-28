@@ -57,6 +57,21 @@ class FakeServer {
   int nextPhoto = 100;
   Map<String, Object?> suggestion = {'status': 'pending'};
   Map<String, Object?> userConfig = {};
+  Map<String, Object?> serverConfig = {
+    'infinityTextModel': 'bge',
+    'infinityTextQueryPrefix': 'query: ',
+    'enabledBarcodeFormats': ['QR_CODE'],
+    'ollamaNumCtx': 4096,
+    'ollamaSuggestPrompt': 'Name it.',
+    'logLevel': 'panic',
+    'allowLocalUsernameLogin': false,
+    'envInfinityTextModel': 'bge',
+    'envOllamaNumCtx': 0,
+  };
+
+  /// Whether each is an admin.
+  Map<String, bool> users = {'': false, 'me': true, 'a/b c': false};
+  List<Map<String, Object?>> keys = [];
   bool admin = false;
   Map<String, List<Map<String, Object?>>> jobs = {
     'embeddings': [],
@@ -120,6 +135,18 @@ class FakeServer {
       searches.add({'similar': path.split('/')[3]});
       return json(_hits, searchStatus);
     }
+    if (path.startsWith('/api/backfill/') && request.method == 'POST') {
+      return http.Response('', 204);
+    }
+    if (path.startsWith('/api/users/')) {
+      users[request.url.pathSegments[2]] =
+          (jsonDecode(request.body) as Map)['isAdmin'] as bool;
+      return json({});
+    }
+    if (path.startsWith('/api/apikeys/')) {
+      keys.removeWhere((k) => k['id'] == id);
+      return http.Response('', 204);
+    }
     switch (path) {
       case '/api/record':
         final added = {'ID': 50, ..._fields(request)};
@@ -160,13 +187,37 @@ class FakeServer {
           'warnings': ['CZM1: may not scan'],
         });
       case '/api/config/global':
+        if (request.method == 'PUT') {
+          serverConfig = jsonDecode(request.body) as Map<String, Object?>;
+        }
+        return json({r'$schema': 'x', ...serverConfig});
+      case '/api/backfill/preview':
         return json({
-          'infinityTextModel': 'bge',
-          'infinityTextQueryPrefix': 'query: ',
-          'enabledBarcodeFormats': ['QR_CODE'],
-          'ollamaNumCtx': 4096,
-          'ollamaSuggestPrompt': 'Name it.',
+          'records': 1,
+          'artifacts': 2,
+          'suggestions': 3,
+          'legacyEmbeddings': 4,
         });
+      case '/api/ollama/pull':
+        return http.Response('', 202);
+      case '/api/users':
+        return json([
+          for (final MapEntry(key: name, value: admin) in users.entries)
+            {'id': 1, 'username': name, 'isAdmin': admin},
+        ]);
+      case '/api/apikeys':
+        if (request.method == 'POST') {
+          final key = {
+            'id': 9,
+            'hint': 'crg_abcdef',
+            'createdAt': '2026-12-01T12:00:00Z',
+            'lastUsedAt': null,
+            ...jsonDecode(request.body) as Map<String, Object?>,
+          };
+          keys.add(key);
+          return json({'key': key, 'token': 'crg_abcdefghij'}, 201);
+        }
+        return json(keys);
       case '/api/config/user':
         if (request.method == 'PUT') {
           userConfig = jsonDecode(request.body) as Map<String, Object?>;

@@ -1,7 +1,6 @@
 # Corrugation Flutter client
 
-The new UI, for Android and the web, beside the existing site. API keys and what only admins can
-change still open that site.
+The new UI, for Android and the web, beside the existing site.
 
 ## Build
 

@@ -167,6 +167,40 @@ class Job {
   final int? photo;
 }
 
+/// Lets a program act as the user who made it. The key itself is only known when made.
+class ApiKey {
+  ApiKey.fromJson(Map<String, dynamic> json)
+    : id = json['id'] as int,
+      name = json['name'] as String,
+      hint = json['hint'] as String,
+      readOnly = json['readOnly'] as bool,
+      created = DateTime.parse(json['createdAt'] as String),
+      lastUsed = DateTime.tryParse(json['lastUsedAt'] as String? ?? '');
+
+  final int id;
+  final String name;
+
+  /// How it starts.
+  final String hint;
+  final bool readOnly;
+  final DateTime created;
+  final DateTime? lastUsed;
+}
+
+typedef Account = ({String username, bool admin});
+
+/// AI work that can be asked for on all that is missing it, by what the paths call it.
+enum Backfill {
+  records('records', 'records'),
+  photos('artifacts', 'artifacts'),
+  suggestions('suggestions', 'suggestions'),
+  oldIndex('legacy-embeddings', 'legacyEmbeddings');
+
+  const Backfill(this.path, this.count);
+  final String path;
+  final String count;
+}
+
 class Api {
   Api(
     this.server, {
@@ -347,7 +381,62 @@ class Api {
 
   /// What everyone gets where [userConfig] says nothing.
   Future<Map<String, dynamic>> serverConfig() async =>
-      _object(await _get('/api/config/global'));
+      _object(await _get('/api/config/global'))..remove(r'$schema');
+
+  /// Changes only what [changes] has. For admins.
+  Future<void> saveServerConfig(Map<String, Object?> changes) async => _send(
+    'PUT',
+    '/api/config/global',
+    // The server takes only all of it, and others may have changed the rest.
+    {...await serverConfig(), ...changes}
+      ..removeWhere((_, value) => value == null),
+  );
+
+  /// How much is missing each. For admins.
+  Future<Map<Backfill, int>> missing() async {
+    final body = _object(await _get('/api/backfill/preview'));
+    return {for (final b in Backfill.values) b: body[b.count] as int};
+  }
+
+  /// Only starts it. For admins.
+  Future<void> backfill(Backfill what) =>
+      _send('POST', '/api/backfill/${what.path}');
+
+  /// Only starts it: the server says `ollama_pull_complete:` or `ollama_pull_failed:` and the
+  /// model's name to all.
+  Future<void> downloadModel(String model) =>
+      _send('POST', '/api/ollama/pull', {'model': model});
+
+  /// For admins.
+  Future<List<Account>> users() async => [
+    for (final u in _list(await _get('/api/users')))
+      // The nameless one stands for everyone while sign-in is off.
+      if (u['username'] != '')
+        (username: u['username'] as String, admin: u['isAdmin'] as bool),
+  ];
+
+  /// For admins, who can't remove themselves.
+  Future<void> setAdmin(String username, bool admin) => _send(
+    'PUT',
+    '/api/users/${Uri.encodeComponent(username)}/admin',
+    {'isAdmin': admin},
+  );
+
+  Future<List<ApiKey>> keys() async => [
+    for (final k in _list(await _get('/api/apikeys'))) ApiKey.fromJson(k),
+  ];
+
+  /// Returns the key, which the server doesn't keep.
+  Future<String> createKey(String name, {required bool readOnly}) async =>
+      _object(
+            await _send('POST', '/api/apikeys', {
+              'name': name,
+              'readOnly': readOnly,
+            }),
+          )['token']
+          as String;
+
+  Future<void> revokeKey(int id) => _send('DELETE', '/api/apikeys/$id');
 
   /// Holds only what the user has set for themselves.
   Future<Map<String, dynamic>> userConfig() async =>
@@ -425,7 +514,7 @@ class Api {
   Future<AuthConfig> authConfig() async =>
       AuthConfig.fromJson(_object(await _get('/api/auth/config')));
 
-  Future<({String username, bool admin})> me() async {
+  Future<Account> me() async {
     final body = _object(await _get('/api/me'));
     return (
       username: body['username'] as String? ?? '',
@@ -546,6 +635,10 @@ class Api {
 
   static Map<String, dynamic> _object(http.Response response) =>
       jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+
+  static List<Map<String, dynamic>> _list(http.Response response) =>
+      (jsonDecode(utf8.decode(response.bodyBytes)) as List? ?? [])
+          .cast<Map<String, dynamic>>();
 
   static List<Record> _records(http.Response response) => [
     for (final r in jsonDecode(utf8.decode(response.bodyBytes)) as List? ?? [])
