@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:corrugation/app_router.dart';
 import 'package:corrugation/home_page.dart';
@@ -47,6 +48,9 @@ class FakeServer {
   List<int> hits = [3];
   Map<String, Object?> progress = {};
   int recordsStatus = 200;
+
+  /// Whether it is new enough to preview labels.
+  bool labelDrawings = true;
   final searches = <Map<String, String>>[];
 
   /// Requests that change something, as "METHOD path body".
@@ -179,6 +183,37 @@ class FakeServer {
           'labelHeight': 72,
           'pageWidth': 612,
           'pageHeight': 792,
+          'left': 14,
+          'top': 36,
+          'columnGap': 8.5,
+          'rowGap': 0,
+          'corner': 7.2,
+        });
+      case '/api/labels/drawing':
+        if (!labelDrawings) return http.Response('{}', 404);
+        final asked = jsonDecode(request.body) as Map<String, dynamic>;
+        final sheets = ((asked['labels'] as List).length + 29) ~/ 30;
+        return json({
+          'drawing': {
+            'codes': [
+              {
+                'x': 18, 'y': 40, 'w': 60, 'h': 60, //
+                'columns': 3, 'rows': 3, 'bits': 'qoA=',
+              },
+            ],
+            'texts': [
+              {
+                'text': 'A1', 'cx': 97, 'cy': 72, 'turn': 90, //
+                'x': -32, 'y': 8, 'width': 64, 'size': 22, 'tall': 1.5,
+              },
+            ],
+          },
+          'sheet': min(
+            sheets,
+            int.parse(request.url.queryParameters['sheet']!),
+          ),
+          'sheets': sheets,
+          'warnings': ['CZM1: may not scan'],
         });
       case '/api/labels':
         return json({

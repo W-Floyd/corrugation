@@ -13,7 +13,8 @@ func TestLabelSheet(t *testing.T) {
 	if err := json.Unmarshal(resp.Body.Bytes(), &b); err != nil || resp.Code != http.StatusOK {
 		t.Fatalf("%d %s", resp.Code, resp.Body)
 	}
-	want := LabelSheetBody{Columns: 3, Rows: 10, ByColumn: true, LabelWidth: 189, LabelHeight: 72, PageWidth: 612, PageHeight: 792}
+	want := LabelSheetBody{Columns: 3, Rows: 10, ByColumn: true, LabelWidth: 189, LabelHeight: 72, PageWidth: 612, PageHeight: 792,
+		Left: 13.996062992125985, Top: 36, ColumnGap: 8.503937007874015, Corner: 7.2}
 	if b != want {
 		t.Errorf("got %+v, want %+v", b, want)
 	}
@@ -39,9 +40,10 @@ func TestRenderLabels(t *testing.T) {
 		{"too many", map[string]any{"site": site, "labels": make31(), "repeat": 100}, 422, 0, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			resp := newTestAPI(t).Post("/api/labels", c.body)
-			if resp.Code != c.status {
-				t.Fatalf("status %d, want %d: %s", resp.Code, c.status, resp.Body)
+			api := newTestAPI(t)
+			resp, drawn := api.Post("/api/labels", c.body), api.Post("/api/labels/drawing?sheet=9", c.body)
+			if resp.Code != c.status || drawn.Code != c.status {
+				t.Fatalf("status %d, drawing %d, want %d: %s", resp.Code, drawn.Code, c.status, resp.Body)
 			}
 			if c.status != 200 {
 				return
@@ -53,7 +55,14 @@ func TestRenderLabels(t *testing.T) {
 			if b.Sheets != c.sheets || len(b.Warnings) != c.warns || !strings.HasPrefix(string(b.PDF), "%PDF-") {
 				t.Errorf("%d sheets, warnings %q, PDF %.8q", b.Sheets, b.Warnings, b.PDF)
 			}
-			if strings.Contains(resp.Body.String(), `"warnings":null`) {
+			var d LabelsDrawingBody
+			if err := json.Unmarshal(drawn.Body.Bytes(), &d); err != nil {
+				t.Fatal(err)
+			}
+			if d.Sheet != c.sheets || d.Sheets != c.sheets || len(d.Warnings) != c.warns || len(d.Drawing.Codes) == 0 {
+				t.Errorf("drew sheet %d of %d, %d codes, warnings %q", d.Sheet, d.Sheets, len(d.Drawing.Codes), d.Warnings)
+			}
+			if strings.Contains(resp.Body.String()+drawn.Body.String(), `"warnings":null`) {
 				t.Error("warnings is null, not a list")
 			}
 		})

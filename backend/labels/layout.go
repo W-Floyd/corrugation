@@ -152,9 +152,9 @@ func (l *Layout) gridSize() (w, h float64) {
 	return
 }
 
-// gridOrigin returns the grid's top-left in points: margins (centred unless overridden)
+// Origin returns the grid's top-left in points: margins (centred unless overridden)
 // plus the printer-calibration offsets.
-func (l *Layout) gridOrigin() (x, y float64) {
+func (l *Layout) Origin() (x, y float64) {
 	g := &l.Grid
 	gw, gh := l.gridSize()
 	x, y = (float64(l.Page.Width)-gw)/2, (float64(l.Page.Height)-gh)/2
@@ -170,7 +170,7 @@ func (l *Layout) gridOrigin() (x, y float64) {
 // origin returns the top-left of cell (col,row) in points.
 func (l *Layout) origin(col, row int) (x, y float64) {
 	g := &l.Grid
-	x, y = l.gridOrigin()
+	x, y = l.Origin()
 	return x + float64(col)*float64(g.LabelWidth+g.ColumnGap), y + float64(row)*float64(g.LabelHeight+g.RowGap)
 }
 
@@ -221,7 +221,7 @@ func (l *Layout) render(items []Item, skipped map[int]bool, markers, outline, gu
 	var pages []*page
 	n := 0 // absolute cell position
 	prevGroup := 0
-	for i, it := range items {
+	for _, it := range items {
 		for n < per && skipped[n] {
 			n++
 		}
@@ -239,7 +239,7 @@ func (l *Layout) render(items []Item, skipped map[int]bool, markers, outline, gu
 			l.drawMarker(pages[len(pages)-1], x, y, it.Text, warn)
 		}
 		prevGroup = it.Group
-		l.drawLabel(pages[len(pages)-1], x, y, it, i+1, outline, guides, warn)
+		l.drawLabel(pages[len(pages)-1], x, y, it, outline, guides, warn)
 		n++
 	}
 	return pages
@@ -262,8 +262,7 @@ func (l *Layout) drawMarker(p *page, x, y float64, text string, warn func(string
 	p.save()
 	p.gray(0)
 	p.lineWidth(0.75)
-	p.f("%.3f %.3f m %.3f %.3f l", x-gap+1, p.h-y, x-1, p.h-y)
-	p.stroke()
+	p.line(x-gap+1, y, x-1, y)
 	p.textBlock([]string{string(s)}, size, size*1.1, x-gap/2, y+2+room/2, 90, "left", room, 0, 0, 0)
 	p.restore()
 }
@@ -281,7 +280,7 @@ func expandQR(tpl string, it Item) string {
 	return expand(tpl, it)
 }
 
-func (l *Layout) drawLabel(p *page, ox, oy float64, it Item, idx int, outline, guides bool, warn func(string, ...any)) {
+func (l *Layout) drawLabel(p *page, ox, oy float64, it Item, outline, guides bool, warn func(string, ...any)) {
 	if outline || guides {
 		p.save()
 		p.rgbStroke(0.4, 0.4, 0.4)
@@ -304,7 +303,7 @@ func (l *Layout) drawLabel(p *page, ox, oy float64, it Item, idx int, outline, g
 		bx, by, bw, bh := ox+float64(e.X), oy+float64(e.Y), float64(e.W), float64(e.H)
 		pad := float64(e.Padding)
 		bx, by, bw, bh = bx+pad, by+pad, bw-2*pad, bh-2*pad
-		where := fmt.Sprintf("label %d (%q)", idx, it.Code)
+		where := fmt.Sprintf("label %q", it.Code)
 		switch e.Type {
 		case "qr":
 			if err := drawQR(p, e, expandQR(e.Data, it), bx, by, bw, bh); err != nil {
@@ -322,6 +321,7 @@ func (l *Layout) drawLabel(p *page, ox, oy float64, it Item, idx int, outline, g
 
 func drawMatrix(p *page, m *gozxing.BitMatrix, x, y, mw, mh float64) {
 	w, h := m.GetWidth(), m.GetHeight()
+	p.drawing.Codes = append(p.drawing.Codes, newCode(m, x, y, mw, mh))
 	for r := 0; r < h; r++ {
 		for c := 0; c < w; c++ {
 			if !m.Get(c, r) {

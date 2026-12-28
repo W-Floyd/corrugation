@@ -51,15 +51,37 @@ type Options struct {
 
 // PDF renders items, returning anything about them that may not print or scan well.
 func (l *Layout) PDF(items []Item, o Options) (pdf []byte, sheets int, warnings []string, err error) {
-	if len(items) == 0 {
-		return nil, 0, nil, errors.New("no labels given")
-	}
-	skipped, err := parsePositions("skip", o.Skip, l.PerSheet())
+	pages, warnings, err := l.pages(items, o)
 	if err != nil {
 		return nil, 0, nil, err
 	}
+	var out bytes.Buffer
+	if err := writePDF(&out, float64(l.Page.Width), float64(l.Page.Height), pages); err != nil {
+		return nil, 0, nil, err
+	}
+	return out.Bytes(), len(pages), warnings, nil
+}
+
+// Draw is what PDF puts on one sheet, counted from 1, or on the last if there are fewer.
+func (l *Layout) Draw(items []Item, o Options, sheet int) (d Drawing, at, sheets int, warnings []string, err error) {
+	pages, warnings, err := l.pages(items, o)
+	if err != nil {
+		return Drawing{}, 0, 0, nil, err
+	}
+	at = min(max(sheet, 1), len(pages))
+	return pages[at-1].drawing, at, len(pages), warnings, nil
+}
+
+func (l *Layout) pages(items []Item, o Options) (pages []*page, warnings []string, err error) {
+	if len(items) == 0 {
+		return nil, nil, errors.New("no labels given")
+	}
+	skipped, err := parsePositions("skip", o.Skip, l.PerSheet())
+	if err != nil {
+		return nil, nil, err
+	}
 	if len(skipped) == l.PerSheet() {
-		return nil, 0, nil, errors.New("the whole first sheet is skipped")
+		return nil, nil, errors.New("the whole first sheet is skipped")
 	}
 	seen := map[string]bool{}
 	warn := func(format string, a ...any) {
@@ -82,10 +104,5 @@ func (l *Layout) PDF(items []Item, o Options) (pdf []byte, sheets int, warnings 
 			all = append(all, it)
 		}
 	}
-	pages := l.render(all, skipped, true, o.Outline, false, warn)
-	var out bytes.Buffer
-	if err := writePDF(&out, float64(l.Page.Width), float64(l.Page.Height), pages); err != nil {
-		return nil, 0, nil, err
-	}
-	return out.Bytes(), len(pages), warnings, nil
+	return l.render(all, skipped, true, o.Outline, false, warn), warnings, nil
 }

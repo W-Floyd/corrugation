@@ -1,11 +1,12 @@
 import 'dart:convert';
 import 'dart:typed_data';
-import 'dart:ui' show Size;
+import 'dart:ui' show Offset, Size;
 
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
 import 'inventory.dart';
+import 'label_drawing.dart';
 import 'label_list.dart';
 
 class UnauthorizedException implements Exception {
@@ -92,6 +93,14 @@ class Suggestion {
   final int? quantity;
 }
 
+/// One of [sheets]. The warnings are of what may not print or scan well on any.
+typedef LabelPreview = ({
+  LabelDrawing drawing,
+  int sheet,
+  int sheets,
+  List<String> warnings,
+});
+
 /// The sheet labels are printed on. Sizes are in points.
 class LabelSheet {
   LabelSheet.fromJson(Map<String, dynamic> json)
@@ -99,7 +108,19 @@ class LabelSheet {
       rows = json['rows'] as int,
       byColumn = json['byColumn'] as bool,
       label = _size(json, 'label'),
-      page = _size(json, 'page');
+      page = _size(json, 'page'),
+      gap = Offset(
+        (json['columnGap'] as num? ?? 0).toDouble(),
+        (json['rowGap'] as num? ?? 0).toDouble(),
+      ),
+      corner = (json['corner'] as num? ?? 0).toDouble(),
+      _origin = switch ((json['left'], json['top'])) {
+        (final num left, final num top) => Offset(
+          left.toDouble(),
+          top.toDouble(),
+        ),
+        _ => null,
+      };
 
   static Size _size(Map<String, dynamic> json, String of) => Size(
     (json['${of}Width'] as num).toDouble(),
@@ -113,6 +134,24 @@ class LabelSheet {
   final bool byColumn;
   final Size label;
   final Size page;
+
+  /// Between labels, across and down.
+  final Offset gap;
+
+  /// The radius of a label's corners.
+  final double corner;
+  final Offset? _origin;
+
+  /// From the start of one label to that of the next, across and down.
+  Offset get pitch => Offset(label.width + gap.dx, label.height + gap.dy);
+
+  /// The top left of the first label. Older servers don't say, but centre them.
+  Offset get origin =>
+      _origin ??
+      Offset(
+        (page.width + gap.dx - columns * pitch.dx) / 2,
+        (page.height + gap.dy - rows * pitch.dy) / 2,
+      );
 
   int get cells => columns * rows;
 
@@ -363,21 +402,59 @@ class Api {
     bool outline = false,
   }) async {
     final body = _object(
-      await _send('POST', '/api/labels', {
-        'site': site,
-        'labels': [
-          for (final l in labels) {'code': l.code, 'text': ?l.text},
-        ],
-        'repeat': repeat,
-        'skip': skip.join(','),
-        'outline': outline,
-      }),
+      await _send(
+        'POST',
+        '/api/labels',
+        _labels(labels, site, repeat, skip, outline),
+      ),
     );
     return (
       pdf: base64Decode(body['pdf'] as String),
       warnings: (body['warnings'] as List).cast<String>(),
     );
   }
+
+  /// What [renderLabels] puts on a sheet, from 1, or on the last if there are fewer.
+  Future<LabelPreview> drawLabels(
+    List<Label> labels, {
+    required String site,
+    int repeat = 1,
+    Set<int> skip = const {},
+    bool outline = false,
+    int sheet = 1,
+  }) async {
+    final body = _object(
+      await _send(
+        'POST',
+        '/api/labels/drawing',
+        _labels(labels, site, repeat, skip, outline),
+        null,
+        {'sheet': '$sheet'},
+      ),
+    );
+    return (
+      drawing: LabelDrawing.fromJson(body['drawing'] as Map<String, dynamic>),
+      sheet: body['sheet'] as int,
+      sheets: body['sheets'] as int,
+      warnings: (body['warnings'] as List).cast<String>(),
+    );
+  }
+
+  static Map<String, Object?> _labels(
+    List<Label> labels,
+    String site,
+    int repeat,
+    Set<int> skip,
+    bool outline,
+  ) => {
+    'site': site,
+    'labels': [
+      for (final l in labels) {'code': l.code, 'text': ?l.text},
+    ],
+    'repeat': repeat,
+    'skip': skip.join(','),
+    'outline': outline,
+  };
 
   /// What everyone gets where [userConfig] says nothing.
   Future<Map<String, dynamic>> serverConfig() async =>

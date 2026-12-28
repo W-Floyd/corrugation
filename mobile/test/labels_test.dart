@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:corrugation/inventory.dart';
 import 'package:corrugation/label_list.dart';
+import 'package:corrugation/label_drawing.dart';
 import 'package:corrugation/labels_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -118,16 +119,33 @@ void main() {
     expect(find.text('Labels (4)'), findsOneWidget);
     expect(find.widgetWithText(TextField, 'CZM13'), findsOneWidget);
 
-    // Down the first column, from the first label to the third.
-    final picker = tester.getRect(find.byType(SheetPicker));
-    final from = tester.getCenter(
-      find.descendant(of: find.byType(SheetPicker), matching: find.text('1')),
+    final number = find.descendant(
+      of: find.byType(SheetPicker),
+      matching: find.text('1'),
     );
+    expect(find.byType(LabelPaper), isNot(paints..path()));
+    expect(number, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    expect(
+      find.byType(LabelPaper),
+      paints
+        ..path()
+        ..paragraph(),
+    );
+    expect(find.text('CZM1: may not scan'), findsOneWidget);
+    expect(number, findsNothing);
+
+    // Down the first column, from the first label to the third.
+    final picker = tester.getRect(find.byType(LabelPaper));
+    final from = picker.topLeft + const Offset(100, 72) * picker.width / 612;
     final drag = await tester.startGesture(from);
-    await drag.moveBy(Offset(0, picker.height / 10));
-    await drag.moveBy(Offset(0, picker.height / 10));
+    await drag.moveBy(Offset(0, picker.height / 11));
+    await drag.moveBy(Offset(0, picker.height / 11));
     await drag.up();
     await tester.pump();
+    expect(number, findsOneWidget);
+    server.writes.clear();
 
     await tester.tap(find.text('Print'));
     await tester.pump();
@@ -149,6 +167,77 @@ void main() {
     expect(find.text('CZM1: may not scan'), findsOneWidget);
     expect(printed, contains('printPdf'));
   });
+
+  for (final (what, change, sheets, marks, error)
+      in <(String, void Function(FakeServer), int, bool, String?)>[
+        ('pages through sheets', (_) {}, 2, true, null),
+        (
+          'does without a preview from an older server',
+          (server) => server.labelDrawings = false,
+          1,
+          false,
+          null,
+        ),
+        (
+          'says why there is no preview',
+          (server) => server.failing.add('POST /api/labels/drawing'),
+          1,
+          false,
+          'Couldn’t preview the labels: Broken',
+        ),
+      ]) {
+    testWidgets(what, (tester) async {
+      tester.view.physicalSize = const Size(700, 2000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final server = FakeServer();
+      change(server);
+      await openHome(tester, server);
+      await tester.tap(find.byTooltip('Menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Print labels'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'How many'), '31');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+      await tester.pump();
+      expect(server.writes, isEmpty);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      final paper = find.byType(LabelPaper);
+      expect(paper, marks ? (paints..path()) : isNot(paints..path()));
+      expect(find.textContaining('Couldn’t'), switch (error) {
+        null => findsNothing,
+        _ => findsOneWidget,
+      });
+      if (error != null) expect(find.text(error), findsOneWidget);
+      expect(
+        find.text('Sheet 1 of 2'),
+        sheets > 1 ? findsOneWidget : findsNothing,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Print'))
+            .enabled,
+        isTrue,
+      );
+      if (sheets == 1) return;
+
+      await tester.tap(find.byTooltip('Next sheet'));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(find.text('Sheet 2 of 2'), findsOneWidget);
+      // Only the first is ever part used.
+      await tester.tap(find.byType(SheetPicker));
+      await tester.pump();
+      expect(find.text('Clear'), findsNothing);
+      await tester.tap(find.byTooltip('Enlarge'));
+      await tester.pumpAndSettle();
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      expect(find.byType(LabelPaper), paints..path());
+    });
+  }
 
   for (final width in [320.0, 1200.0]) {
     testWidgets('fits $width wide with large text', (tester) async {

@@ -41,9 +41,11 @@ func glyphWidth(r rune) int {
 }
 
 // page accumulates one PDF content stream. Coordinates are points, origin top-left, y down.
+// It keeps the same marks in drawing, for showing without a PDF reader.
 type page struct {
-	h   float64
-	buf bytes.Buffer
+	h       float64
+	buf     bytes.Buffer
+	drawing Drawing
 }
 
 func (p *page) f(format string, a ...any) { fmt.Fprintf(&p.buf, format+"\n", a...) }
@@ -60,8 +62,16 @@ func (p *page) gray(g float64)            { p.f("%.2f g %.2f G", g, g) }
 func (p *page) lineWidth(w float64)       { p.f("%.3f w", w) }
 func (p *page) rgbStroke(r, g, b float64) { p.f("%.2f %.2f %.2f RG", r, g, b) }
 
+// line strokes from (x1, y1) to (x2, y2).
+func (p *page) line(x1, y1, x2, y2 float64) {
+	p.drawing.Ticks = append(p.drawing.Ticks, Tick{round(x1), round(y1), round(x2), round(y2)})
+	p.f("%.3f %.3f m %.3f %.3f l", x1, p.h-y1, x2, p.h-y2)
+	p.stroke()
+}
+
 // roundRect appends a rounded-rectangle path.
 func (p *page) roundRect(x, y, w, h, r float64) {
+	p.drawing.Outlines = append(p.drawing.Outlines, Outline{round(x), round(y), round(w), round(h), round(r)})
 	r = math.Min(r, math.Min(w, h)/2)
 	k := r * (1 - 0.5522847498)
 	b := p.h - y - h // bottom edge in PDF space
@@ -108,18 +118,31 @@ func (p *page) textBlock(lines []string, size, pitch, cx, cy float64, deg int, a
 			x = boxW/2 - w
 		}
 		y := v * (block/2 - capHeight*size - float64(i)*pitch)
+		if ln != "" {
+			p.drawing.Texts = append(p.drawing.Texts, Text{
+				Text: printable(ln), CX: round(cx), CY: round(cy), Turn: deg,
+				X: round(x), Y: round(-y), Width: round(w), Size: round(size), Tall: round(v),
+			})
+		}
 		p.f("%.2f Tz 1 0 0 %.4f %.3f %.3f Tm (%s) Tj", sc*100, v, x, y, pdfEscape(ln))
 	}
 	p.f("ET")
 	p.restore()
 }
 
+// printable is s with what the font lacks as "?".
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 32 || r > 126 {
+			return '?'
+		}
+		return r
+	}, s)
+}
+
 func pdfEscape(s string) string {
 	var b strings.Builder
-	for _, r := range s {
-		if r < 32 || r > 126 {
-			r = '?'
-		}
+	for _, r := range printable(s) {
 		if r == '(' || r == ')' || r == '\\' {
 			b.WriteByte('\\')
 		}

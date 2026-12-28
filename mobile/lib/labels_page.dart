@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -5,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import 'api.dart';
 import 'inventory.dart';
+import 'label_drawing.dart';
 import 'label_list.dart';
 import 'platform.dart';
 import 'record_store.dart';
@@ -48,6 +51,17 @@ class _LabelsPageState extends State<LabelsPage> {
   String? _error;
   List<String> _warnings = const [];
 
+  /// Null until drawn, or if it can't be.
+  LabelPreview? _preview;
+  String? _previewError;
+
+  /// Which sheet to show, from 1.
+  int _shown = 1;
+
+  /// What the latest preview, drawn or on its way, is of.
+  Object? _previewOf;
+  Timer? _previewSoon;
+
   Inventory? get _inventory => widget.store.inventory;
   List<Label> get _labels => parseLabels(_list.text);
   int get _repeat => (int.tryParse(_copies.text) ?? 1).clamp(1, 100);
@@ -65,6 +79,7 @@ class _LabelsPageState extends State<LabelsPage> {
 
   @override
   void dispose() {
+    _previewSoon?.cancel();
     widget.store.removeListener(_update);
     for (final text in [_first, _count, _list, _copies, _site]) {
       text.dispose();
@@ -72,7 +87,70 @@ class _LabelsPageState extends State<LabelsPage> {
     super.dispose();
   }
 
-  void _update() => setState(() {});
+  void _update() => _change(() {});
+
+  void _change(VoidCallback change) {
+    setState(change);
+    final of = (
+      _list.text,
+      _site.text,
+      _repeat,
+      _outline,
+      (_used.toList()..sort()).join(','),
+      _shown,
+    );
+    if (of == _previewOf) return;
+    _previewOf = of;
+    _previewSoon?.cancel();
+    _previewSoon = Timer(const Duration(milliseconds: 300), () => _draw(of));
+  }
+
+  Future<void> _draw(Object of) async {
+    LabelPreview? preview;
+    String? error;
+    if (_labels.isNotEmpty && _used.length != _sheet?.cells) {
+      try {
+        preview = await widget.store.api.drawLabels(
+          _labels,
+          site: _site.text,
+          repeat: _repeat,
+          skip: _used,
+          outline: _outline,
+          sheet: _shown,
+        );
+      } on ApiException catch (e) {
+        // An older server can't, but can still print.
+        if (e.status != 404 && e.status != 405) error = '$e';
+      } catch (e) {
+        error = '$e';
+      }
+    }
+    if (!mounted || of != _previewOf) return;
+    setState(() {
+      _preview = preview;
+      _previewError = error;
+      _warnings = preview?.warnings ?? const [];
+    });
+  }
+
+  void _enlarge(LabelSheet sheet, LabelPreview preview) =>
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
+            appBar: AppBar(
+              title: Text('Sheet ${preview.sheet} of ${preview.sheets}'),
+            ),
+            body: SizedBox.expand(
+              child: InteractiveViewer(
+                maxScale: 12,
+                child: Center(
+                  child: LabelPaper(page: sheet.page, drawing: preview.drawing),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
 
   Future<void> _loadSheet() async {
     try {
@@ -130,6 +208,9 @@ class _LabelsPageState extends State<LabelsPage> {
     );
     final labels = _labels;
     final sheet = _sheet;
+    final preview = _preview;
+    final sheets = preview?.sheets ?? 1;
+    final shown = preview?.sheet ?? 1;
     Widget heading(String text) => Padding(
       padding: const EdgeInsets.only(top: 24, bottom: 8),
       child: Text(text, style: theme.textTheme.titleSmall),
@@ -171,15 +252,6 @@ class _LabelsPageState extends State<LabelsPage> {
                     _error!,
                     style: TextStyle(color: theme.colorScheme.error),
                   ),
-                for (final warning in _warnings.take(10))
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    leading: const Icon(Icons.warning_amber),
-                    title: Text(warning),
-                  ),
-                if (_warnings.length > 10)
-                  Text('And ${_warnings.length - 10} more like these'),
                 heading('New numbers'),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -294,28 +366,76 @@ class _LabelsPageState extends State<LabelsPage> {
                   title: const Text('Outline each label'),
                   subtitle: const Text('To test on plain paper'),
                   value: _outline,
-                  onChanged: (on) => setState(() => _outline = on),
+                  onChanged: (on) => _change(() => _outline = on),
                 ),
+                for (final warning in _warnings.take(10))
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    leading: const Icon(Icons.warning_amber),
+                    title: Text(warning),
+                  ),
+                if (_warnings.length > 10)
+                  Text('And ${_warnings.length - 10} more like these'),
                 if (sheet != null) ...[
                   Row(
                     children: [
-                      Expanded(child: heading('First sheet')),
-                      if (_used.isNotEmpty)
+                      Expanded(
+                        child: heading(
+                          sheets > 1 ? 'Sheet $shown of $sheets' : 'Sheet',
+                        ),
+                      ),
+                      if (_used.isNotEmpty && shown == 1)
                         TextButton(
-                          onPressed: () => setState(_used.clear),
+                          onPressed: () => _change(_used.clear),
                           child: const Text('Clear'),
+                        ),
+                      if (sheets > 1) ...[
+                        IconButton(
+                          tooltip: 'Previous sheet',
+                          onPressed: shown > 1
+                              ? () => _change(() => _shown = shown - 1)
+                              : null,
+                          icon: const Icon(Icons.chevron_left),
+                        ),
+                        IconButton(
+                          tooltip: 'Next sheet',
+                          onPressed: shown < sheets
+                              ? () => _change(() => _shown = shown + 1)
+                              : null,
+                          icon: const Icon(Icons.chevron_right),
+                        ),
+                      ],
+                      if (preview != null)
+                        IconButton(
+                          tooltip: 'Enlarge',
+                          onPressed: () => _enlarge(sheet, preview),
+                          icon: const Icon(Icons.zoom_in),
                         ),
                     ],
                   ),
-                  Text('Tap or drag over labels already used', style: small),
+                  if (_previewError != null)
+                    Text(
+                      'Couldn’t preview the labels: $_previewError',
+                      style: TextStyle(color: theme.colorScheme.error),
+                    ),
+                  Text(
+                    shown == 1
+                        ? 'Tap or drag over labels already used'
+                        : 'Labels already used are marked on the first sheet',
+                    style: small,
+                  ),
                   const SizedBox(height: 8),
                   SheetPicker(
                     sheet: sheet,
-                    used: _used,
+                    drawing: preview?.drawing,
+                    used: shown == 1 ? _used : const {},
                     count: labels.length * _repeat,
-                    onMark: (cell, used) => setState(
-                      () => used ? _used.add(cell) : _used.remove(cell),
-                    ),
+                    onMark: shown == 1
+                        ? (cell, used) => _change(
+                            () => used ? _used.add(cell) : _used.remove(cell),
+                          )
+                        : null,
                   ),
                 ],
                 const SizedBox(height: 16),
@@ -346,14 +466,15 @@ class _LabelsPageState extends State<LabelsPage> {
       );
 }
 
-/// The first sheet, on which labels already used are marked by tapping or dragging.
+/// A sheet with its labels, on which those already used are marked by tapping or dragging.
 class SheetPicker extends StatefulWidget {
   const SheetPicker({
     super.key,
     required this.sheet,
     required this.used,
     required this.count,
-    required this.onMark,
+    this.drawing,
+    this.onMark,
   });
 
   final LabelSheet sheet;
@@ -361,26 +482,28 @@ class SheetPicker extends StatefulWidget {
 
   /// How many labels there are to print.
   final int count;
-  final void Function(int cell, bool used) onMark;
+
+  /// Null while there is none, when the labels' places are numbered.
+  final LabelDrawing? drawing;
+
+  /// Null where labels can't be marked: only the first sheet is ever part used.
+  final void Function(int cell, bool used)? onMark;
 
   @override
   State<SheetPicker> createState() => _SheetPickerState();
 }
 
 class _SheetPickerState extends State<SheetPicker> {
-  static const _gap = 4.0;
-
   /// What dragging does to each cell passed over: the same as to the first.
   bool _marking = false;
 
-  int? _cellAt(Offset at, Size size) {
-    final sheet = widget.sheet;
-    final column = at.dx * sheet.columns ~/ size.width;
-    final row = at.dy * sheet.rows ~/ size.height;
-    if (at.dx < 0 ||
-        at.dy < 0 ||
-        column >= sheet.columns ||
-        row >= sheet.rows) {
+  LabelSheet get sheet => widget.sheet;
+
+  /// [at] is in points from the first label's corner.
+  int? _cellAt(Offset at) {
+    final column = (at.dx / sheet.pitch.dx).floor();
+    final row = (at.dy / sheet.pitch.dy).floor();
+    if (column < 0 || row < 0 || column >= sheet.columns || row >= sheet.rows) {
       return null;
     }
     return sheet.cell(column, row);
@@ -388,8 +511,7 @@ class _SheetPickerState extends State<SheetPicker> {
 
   @override
   Widget build(BuildContext context) {
-    final sheet = widget.sheet;
-    final colors = Theme.of(context).colorScheme;
+    final onMark = widget.onMark;
     var left = widget.count;
     final filled = {
       for (var cell = 1; cell <= sheet.cells; cell++)
@@ -397,93 +519,122 @@ class _SheetPickerState extends State<SheetPicker> {
     };
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 400),
-        child: AspectRatio(
-          aspectRatio:
-              sheet.columns *
-              sheet.label.width /
-              (sheet.rows * sheet.label.height),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final size = constraints.biggest;
-              return RawGestureDetector(
-                // Keeps a drag here from scrolling the page.
-                gestures: {
-                  EagerGestureRecognizer:
-                      GestureRecognizerFactoryWithHandlers<
-                        EagerGestureRecognizer
-                      >(EagerGestureRecognizer.new, (_) {}),
-                },
-                child: Listener(
-                  behavior: HitTestBehavior.opaque,
-                  onPointerDown: (e) {
-                    final cell = _cellAt(e.localPosition, size);
-                    if (cell == null) return;
-                    _marking = !widget.used.contains(cell);
-                    widget.onMark(cell, _marking);
-                  },
-                  onPointerMove: (e) {
-                    final cell = _cellAt(e.localPosition, size);
-                    if (cell != null) widget.onMark(cell, _marking);
-                  },
-                  child: Column(
-                    children: [
-                      for (var row = 0; row < sheet.rows; row++)
-                        Expanded(
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              for (var c = 0; c < sheet.columns; c++)
-                                Expanded(
-                                  child: _cell(
-                                    sheet.cell(c, row),
-                                    filled,
-                                    colors,
-                                  ),
-                                ),
-                            ],
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: LabelPaper(
+          page: sheet.page,
+          drawing: widget.drawing,
+          child: onMark == null
+              ? const SizedBox.expand()
+              : LayoutBuilder(
+                  builder: (context, constraints) {
+                    final scale = constraints.maxWidth / sheet.page.width;
+                    final grid =
+                        sheet.origin * scale &
+                        Size(
+                          (sheet.columns * sheet.pitch.dx - sheet.gap.dx) *
+                              scale,
+                          (sheet.rows * sheet.pitch.dy - sheet.gap.dy) * scale,
+                        );
+                    return Stack(
+                      children: [
+                        Positioned.fromRect(
+                          rect: grid,
+                          child: _marker(
+                            onMark,
+                            scale,
+                            Stack(
+                              children: [
+                                for (var row = 0; row < sheet.rows; row++)
+                                  for (var c = 0; c < sheet.columns; c++)
+                                    Positioned.fromRect(
+                                      rect:
+                                          Offset(
+                                                c * sheet.pitch.dx,
+                                                row * sheet.pitch.dy,
+                                              ) *
+                                              scale &
+                                          sheet.label * scale,
+                                      child: _cell(
+                                        sheet.cell(c, row),
+                                        filled,
+                                        scale,
+                                        onMark,
+                                      ),
+                                    ),
+                              ],
+                            ),
                           ),
                         ),
-                    ],
-                  ),
+                      ],
+                    );
+                  },
                 ),
-              );
-            },
-          ),
         ),
       ),
     );
   }
 
-  Widget _cell(int cell, Set<int> filled, ColorScheme colors) {
+  Widget _marker(
+    void Function(int cell, bool used) onMark,
+    double scale,
+    Widget child,
+  ) => RawGestureDetector(
+    // Keeps a drag here from scrolling the page.
+    gestures: {
+      EagerGestureRecognizer:
+          GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
+            EagerGestureRecognizer.new,
+            (_) {},
+          ),
+    },
+    child: Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (e) {
+        final cell = _cellAt(e.localPosition / scale);
+        if (cell == null) return;
+        _marking = !widget.used.contains(cell);
+        onMark(cell, _marking);
+      },
+      onPointerMove: (e) {
+        final cell = _cellAt(e.localPosition / scale);
+        if (cell != null) onMark(cell, _marking);
+      },
+      child: child,
+    ),
+  );
+
+  /// In the colours of paper, whatever the theme.
+  Widget _cell(
+    int cell,
+    Set<int> filled,
+    double scale,
+    void Function(int cell, bool used) onMark,
+  ) {
     final used = widget.used.contains(cell);
-    final (color, text) = used
-        ? (colors.surfaceContainerHighest, colors.outline)
-        : filled.contains(cell)
-        ? (colors.primary, colors.onPrimary)
-        : (null, colors.onSurface);
+    final toPrint = filled.contains(cell);
     return Semantics(
       label: 'Label $cell used',
       checked: used,
       excludeSemantics: true,
-      onTap: () => widget.onMark(cell, !used),
+      onTap: () => onMark(cell, !used),
       child: Container(
-        margin: const EdgeInsets.all(_gap / 2),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: color,
-          border: Border.all(color: colors.outlineVariant),
-          borderRadius: BorderRadius.circular(6),
+          color: used ? Colors.grey.shade300 : null,
+          border: Border.all(color: Colors.grey.shade300),
+          borderRadius: BorderRadius.circular(sheet.corner * scale),
         ),
-        child: Text(
-          '$cell',
-          textScaler: TextScaler.noScaling,
-          style: TextStyle(
-            fontSize: 12,
-            color: text,
-            decoration: used ? TextDecoration.lineThrough : null,
-          ),
-        ),
+        child: toPrint && widget.drawing != null
+            ? null
+            : Text(
+                '$cell',
+                textScaler: TextScaler.noScaling,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: toPrint ? Colors.black : Colors.grey.shade700,
+                  decoration: used ? TextDecoration.lineThrough : null,
+                ),
+              ),
       ),
     );
   }
