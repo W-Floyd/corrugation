@@ -651,7 +651,8 @@ class _HomePageState extends State<HomePage> {
       record: record,
       inventory: _store.inventory!,
       api: _store.api,
-      suggestion: _suggestions.of(record),
+      suggestion: () => _suggestions.of(record),
+      suggesting: () => _suggestions.pending(record),
       nameOf: (r) => _suggestions.nameFor(r) ?? r.name,
       here: _hereFor(record),
       refresh: _suggestions,
@@ -885,6 +886,7 @@ class _HomePageState extends State<HomePage> {
           inventory: inventory,
           api: _store.api,
           suggestion: _suggestions.of(record),
+          suggesting: _suggestions.pending(record),
           nameOf: (r) => _suggestions.nameFor(r) ?? r.name,
           onAction: (action) => _actions.run(action, record),
           onOpen: highlighted == null ? null : _open,
@@ -1187,10 +1189,7 @@ class _HomePageState extends State<HomePage> {
                               selected: r.id == _cursor,
                               uploading: _store.uploads.isAddingTo(r.id),
                               suggested: _suggestions.nameFor(r),
-                              suggesting:
-                                  r.blank &&
-                                  r.photos.isNotEmpty &&
-                                  _suggestions.pending(r.photos.first),
+                              suggesting: _suggestions.pending(r),
                               onTap: () => inside > 0
                                   ? _openContainer(r.id)
                                   : _showDetails(r),

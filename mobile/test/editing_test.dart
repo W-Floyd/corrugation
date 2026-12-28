@@ -441,12 +441,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Generating…'), findsNothing);
     expect(find.text('Sink'), findsOneWidget);
-    // A new photo set makes it stale, but the old name still serves.
-    server
-      ..suggestion = {'status': 'stale'}
-      ..socket.incoming.add('suggestion_progress:4:artifact:7');
+    // Another photo makes it stale, but the old name serves until there is a newer one.
+    server.suggestion = {'status': 'stale'};
+    server.records.firstWhere((r) => r['ID'] == 5)['Artifacts'] = [
+      {'ID': 7},
+      {'ID': 10},
+    ];
+    server.socket.incoming.add('update');
     await tester.pumpAndSettle();
     expect(find.text('Sink'), findsOneWidget);
+    expect(find.text('Generating…'), findsOneWidget);
+    await tester.ensureVisible(find.text('Sink'));
+    await tester.pumpAndSettle();
+    await details(tester, 'Sink');
+    expect(find.text('AI suggests: Sink (generating again…)'), findsOneWidget);
+    server
+      ..suggestion = {'status': 'ready', 'name': 'Basin'}
+      ..socket.incoming.add('suggestion_progress:4:artifact:7');
+    await tester.pumpAndSettle();
+    expect(find.text('AI suggests: Basin'), findsOneWidget);
+    expect(find.text('Basin'), findsOneWidget);
+    expect(find.text('Generating…'), findsNothing);
   });
 
   testWidgets('moves, and undoes it', (tester) async {

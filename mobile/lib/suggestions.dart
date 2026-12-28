@@ -19,6 +19,10 @@ class Suggestions extends ChangeNotifier {
   late final StreamSubscription<String> _events;
   final _known = <int, Suggestion?>{};
   final _pending = <int>{};
+
+  /// All the photos of the record that each photo asked about is the first of.
+  final _sets = <int, List<int>>{};
+  final _fetches = <int, int>{};
   bool _disposed = false;
 
   /// Null until there is one, which listeners hear about.
@@ -31,8 +35,16 @@ class Suggestions extends ChangeNotifier {
   }
 
   /// For a record that says nothing itself.
-  Suggestion? of(Record r) =>
-      r.blank && r.photos.isNotEmpty ? this[r.photos.first] : null;
+  Suggestion? of(Record r) {
+    if (!r.blank || r.photos.isEmpty) return null;
+    final first = r.photos.first;
+    // It is made from all of them, so others make it out of date.
+    if (_known.containsKey(first) && !listEquals(_sets[first], r.photos)) {
+      _fetch(first);
+    }
+    _sets[first] = r.photos;
+    return this[first];
+  }
 
   /// The AI's name for a record without one.
   String? nameFor(Record r) => switch (of(r)?.title) {
@@ -40,18 +52,21 @@ class Suggestions extends ChangeNotifier {
     _ => null,
   };
 
-  /// Whether the server is still working on the first one for [photo].
-  bool pending(int photo) => _pending.contains(photo);
+  /// Whether the server is working on one for a record that says nothing itself, be it the first
+  /// or to replace the one there is.
+  bool pending(Record r) =>
+      r.blank && r.photos.isNotEmpty && _pending.contains(r.photos.first);
 
   Future<void> _fetch(int photo) async {
+    final fetch = _fetches[photo] = (_fetches[photo] ?? 0) + 1;
     try {
       final found = await store.api.suggestion(photo);
-      if (_disposed) return;
+      if (_disposed || fetch != _fetches[photo]) return;
       if (found != null) {
         _known[photo] = found;
         _pending.remove(photo);
-        // Until a newer one is ready, the old one will do.
-      } else if (_known[photo] != null || !_pending.add(photo)) {
+        // Until a newer one is ready, the old one stays.
+      } else if (!_pending.add(photo)) {
         return;
       }
       notifyListeners();

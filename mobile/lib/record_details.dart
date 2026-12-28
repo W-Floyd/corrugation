@@ -30,7 +30,8 @@ Future<Query?> showRecordDetails(
   required Record record,
   required Inventory inventory,
   required Api api,
-  Suggestion? suggestion,
+  Suggestion? Function()? suggestion,
+  bool Function()? suggesting,
   required void Function(RecordAction) onAction,
   String Function(Record)? nameOf,
   String? here,
@@ -41,7 +42,8 @@ Future<Query?> showRecordDetails(
       record: record,
       inventory: inventory,
       api: api,
-      suggestion: suggestion,
+      suggestion: suggestion?.call(),
+      suggesting: suggesting?.call() ?? false,
       nameOf: nameOf,
       here: here,
       onAction: (action) {
@@ -52,7 +54,7 @@ Future<Query?> showRecordDetails(
       strip: photos,
       inset: inset,
     );
-    // Child suggestions arrive after the sheet opens; rebuild to show them.
+    // Suggestions arrive after the sheet opens; rebuild to show them.
     return refresh == null
         ? view(context)
         : ListenableBuilder(
@@ -211,6 +213,7 @@ class RecordDetails extends StatelessWidget {
     required this.inventory,
     required this.api,
     required this.suggestion,
+    this.suggesting = false,
     required this.onAction,
     required this.onOpen,
     this.nameOf,
@@ -225,6 +228,9 @@ class RecordDetails extends StatelessWidget {
   final Inventory inventory;
   final Api api;
   final Suggestion? suggestion;
+
+  /// The AI is working on a newer one.
+  final bool suggesting;
   final void Function(RecordAction) onAction;
 
   /// A record's display name, so a blank child can show the AI's suggested
@@ -302,7 +308,7 @@ class RecordDetails extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Text(
-                'AI suggests: ${[suggestion.title, suggestion.description].where((s) => s.isNotEmpty).join('. ')}',
+                'AI suggests: ${[suggestion.title, suggestion.description].where((s) => s.isNotEmpty).join('. ')}${suggesting ? ' (generating again…)' : ''}',
                 style: suggested,
               ),
             ),

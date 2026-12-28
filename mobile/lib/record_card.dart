@@ -53,7 +53,7 @@ class RecordCard extends StatelessWidget {
   /// The AI's name for it, standing in for a missing one.
   final String? suggested;
 
-  /// The AI is still working on [suggested].
+  /// The AI is still working on [suggested], or on what is to replace it.
   final bool suggesting;
   final VoidCallback onTap;
   final VoidCallback onDetails;
@@ -66,12 +66,12 @@ class RecordCard extends StatelessWidget {
       color: colors.onSurfaceVariant,
     );
     final facts = recordFacts(record);
-    final standIn = suggesting ? 'Generating…' : suggested;
+    final standIn = suggested ?? (suggesting ? 'Generating…' : null);
     final name = Text(
       standIn ?? record.name,
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
-      semanticsLabel: suggesting
+      semanticsLabel: suggesting && suggested == null
           ? '${record.name}, AI suggestion generating'
           : null,
       style: standIn == null
@@ -154,6 +154,13 @@ class RecordCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     suggesting ? Pulse(child: name) : name,
+                    if (suggesting && suggested != null)
+                      Text(
+                        'Generating…',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: muted,
+                      ),
                     if (facts.isNotEmpty)
                       Text(
                         facts,
