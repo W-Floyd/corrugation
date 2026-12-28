@@ -28,6 +28,8 @@ import 'settings.dart';
 import 'settings_page.dart';
 import 'suggestions.dart';
 import 'trials.dart';
+import 'upload_card.dart';
+import 'uploads.dart';
 
 /// Browses and searches the records.
 class HomePage extends StatefulWidget {
@@ -56,7 +58,9 @@ class _HomePageState extends State<HomePage> {
   /// How wide a window needs to be to show details beside the list.
   static const _roomy = 1000.0;
 
-  late final _store = widget.store ?? RecordStore(widget.session.api);
+  late final _store =
+      widget.store ??
+      RecordStore(widget.session.api, uploads: widget.session.uploads);
   late final _search = RecordSearch(_store);
   late final _suggestions = Suggestions(_store);
   late final _actions = RecordActions(
@@ -70,6 +74,7 @@ class _HomePageState extends State<HomePage> {
     _store,
     _search,
     _suggestions,
+    _store.uploads,
     findOnTrial,
     widget.router,
     widget.session,
@@ -141,6 +146,31 @@ class _HomePageState extends State<HomePage> {
     _ => null,
   };
 
+  /// New items on their way into the container showing.
+  List<Upload> get _arriving {
+    final inventory = _store.inventory;
+    if (inventory == null || _search.active) return const [];
+    return [
+      for (final u in _store.uploads.into(_place.id))
+        // The record itself shows as soon as there is one.
+        if (inventory[u.record ?? 0] == null) u,
+    ];
+  }
+
+  /// The last upload [_followUploads] saw.
+  Upload? _newest;
+
+  /// New items show at the top, so goes there to show one.
+  void _followUploads() {
+    final newest = _store.uploads.all.lastOrNull;
+    if (newest == _newest) return;
+    _newest = newest;
+    if (newest == null || !_arriving.contains(newest)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) _scroll.jumpTo(0);
+    });
+  }
+
   bool get _wide => MediaQuery.sizeOf(context).width >= _roomy;
 
   /// Tells apart the lists that can show.
@@ -162,6 +192,7 @@ class _HomePageState extends State<HomePage> {
       ..addListener(_follow)
       ..start();
     _search.addListener(_followList);
+    _store.uploads.addListener(_followUploads);
     _lifecycle = AppLifecycleListener(onResume: _store.resume);
     _actions.recoverPhotos();
   }
@@ -183,6 +214,7 @@ class _HomePageState extends State<HomePage> {
     _autoScroll?.stopAutoScroll();
     _router.removeListener(_follow);
     widget.session.removeListener(_followAddress);
+    _store.uploads.removeListener(_followUploads);
     _lifecycle.dispose();
     _search.dispose();
     _suggestions.dispose();
@@ -920,7 +952,9 @@ class _HomePageState extends State<HomePage> {
       if (widget.session.token != null)
         MenuItemButton(
           leadingIcon: const Icon(Icons.logout),
-          onPressed: widget.session.signOut,
+          onPressed: () async {
+            if (await _actions.canSignOut()) await widget.session.signOut();
+          },
           child: Text(
             widget.session.username.isEmpty
                 ? 'Sign out'
@@ -981,8 +1015,9 @@ class _HomePageState extends State<HomePage> {
       _Notice(
         Icons.cloud_off,
         'Can’t reach the server, so this may be out of date',
-        action: ('Retry', _store.reload),
+        actions: [('Retry', _store.reload)],
       ),
+    ..._uploadNotices(),
     if (place.missing != null)
       _Notice(Icons.search_off, 'There is no record ${place.missing}'),
     if (_search.active && _search.byPhoto)
@@ -991,7 +1026,7 @@ class _HomePageState extends State<HomePage> {
         _like == null
             ? 'Items that look like your photo'
             : 'Items that look like ${_store.inventory![_like!]?.name ?? '#$_like'}',
-        action: ('Clear', _clearSearch),
+        actions: [('Clear', _clearSearch)],
       ),
     if (_search.active && _search.textOnly)
       const _Notice(
@@ -1010,6 +1045,37 @@ class _HomePageState extends State<HomePage> {
         'The search indexer is offline, so some results may be missing',
       ),
   ];
+
+  /// Of what failed to upload, or is uploading but isn't among what shows.
+  Iterable<_Notice> _uploadNotices() {
+    final failed = _store.uploads.failed.toList();
+    if (failed.isNotEmpty) {
+      return [
+        _Notice(
+          Icons.error_outline,
+          failed.length == 1
+              ? RecordActions.failure(failed.single)
+              : 'Couldn’t add ${failed.length} things: ${failed.first.error}',
+          actions: [
+            ('Retry', _store.uploads.retry),
+            ('More', () => _actions.showFailed(failed.first)),
+          ],
+        ),
+      ];
+    }
+    final arriving = _arriving;
+    final ids = {for (final r in _records) r.id};
+    final elsewhere = _store.uploads.all
+        .where((u) => !arriving.contains(u) && !ids.contains(u.record))
+        .length;
+    return [
+      if (elsewhere > 0)
+        _Notice(
+          Icons.cloud_upload_outlined,
+          elsewhere == 1 ? 'Uploading…' : 'Uploading… $elsewhere left',
+        ),
+    ];
+  }
 
   Widget _body(Place place) {
     final inventory = _store.inventory;
@@ -1030,6 +1096,7 @@ class _HomePageState extends State<HomePage> {
       }
     }
     final records = _records;
+    final arriving = _arriving;
     return RefreshIndicator(
       onRefresh: _store.reload,
       child: LayoutBuilder(
@@ -1041,7 +1108,17 @@ class _HomePageState extends State<HomePage> {
               cell * 0.7 +
               MediaQuery.textScalerOf(context).scale(RecordCard.textHeight);
           _columns = columns;
-          _reveal(records, height + _gap);
+          _reveal(
+            records,
+            height + _gap,
+            (arriving.length / columns).ceil() * (height + _gap),
+          );
+          final grid = SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            mainAxisSpacing: _gap,
+            crossAxisSpacing: _gap,
+            mainAxisExtent: height,
+          );
           return Listener(
             onPointerMove: _onDragMove,
             onPointerUp: (_) => _onDragEnd(),
@@ -1052,7 +1129,26 @@ class _HomePageState extends State<HomePage> {
               controller: _scroll,
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
-                if (records.isEmpty)
+                if (arriving.isNotEmpty)
+                  SliverPadding(
+                    padding: const EdgeInsets.all(_gap).copyWith(bottom: 0),
+                    sliver: SliverGrid.builder(
+                      itemCount: arriving.length,
+                      gridDelegate: grid,
+                      itemBuilder: (context, i) {
+                        // The newest first, as the rest may not fit.
+                        final u = arriving[arriving.length - 1 - i];
+                        return UploadCard(
+                          key: ObjectKey(u),
+                          upload: u,
+                          onTap: () => u.error == null
+                              ? _actions.addPhotoTo(u)
+                              : _actions.showFailed(u),
+                        );
+                      },
+                    ),
+                  ),
+                if (records.isEmpty && arriving.isEmpty)
                   SliverFillRemaining(
                     hasScrollBody: false,
                     child: Center(
@@ -1066,12 +1162,7 @@ class _HomePageState extends State<HomePage> {
                   ).copyWith(bottom: _wide ? 88 : _gap),
                   sliver: SliverGrid.builder(
                     itemCount: records.length,
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: columns,
-                      mainAxisSpacing: _gap,
-                      crossAxisSpacing: _gap,
-                      mainAxisExtent: height,
-                    ),
+                    gridDelegate: grid,
                     itemBuilder: (context, i) {
                       final r = records[i];
                       final inside = inventory.childrenOf(r.id).length;
@@ -1094,6 +1185,7 @@ class _HomePageState extends State<HomePage> {
                                   ? pathOf(inventory.containersOf(r.id))
                                   : null,
                               selected: r.id == _cursor,
+                              uploading: _store.uploads.isAddingTo(r.id),
                               suggested: _suggestions.nameFor(r),
                               suggesting:
                                   r.blank &&
@@ -1119,12 +1211,12 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// Scrolls just enough to show the highlighted record, once each time that changes.
-  void _reveal(List<Record> among, double row) {
+  void _reveal(List<Record> among, double row, double above) {
     if (_cursor == _shown) return;
     _shown = _cursor;
     final index = among.indexWhere((r) => r.id == _cursor);
     if (index < 0) return;
-    final top = index ~/ _columns * row;
+    final top = above + index ~/ _columns * row;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scroll.hasClients) return;
       final position = _scroll.position;
@@ -1227,28 +1319,47 @@ class _Breadcrumbs extends StatelessWidget {
 }
 
 class _Notice extends StatelessWidget {
-  const _Notice(this.icon, this.text, {this.action});
+  const _Notice(this.icon, this.text, {this.actions = const []});
 
   final IconData icon;
   final String text;
-  final (String, VoidCallback)? action;
+  final List<(String, VoidCallback)> actions;
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: Theme.of(context).colorScheme.secondaryContainer,
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Row(
-        children: [
-          Icon(icon, size: 18),
-          const SizedBox(width: 12),
-          Expanded(child: Text(text)),
-          if (action case (final label, final onPressed)?)
-            TextButton(onPressed: onPressed, child: Text(label)),
-        ],
+  Widget build(BuildContext context) {
+    final buttons = [
+      for (final (label, onPressed) in actions)
+        TextButton(onPressed: onPressed, child: Text(label)),
+    ];
+    // Several would leave the text little room on a phone.
+    final under = buttons.length > 1;
+    return Material(
+      color: Theme.of(context).colorScheme.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 18),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    text,
+                    maxLines: under ? 3 : null,
+                    overflow: under ? TextOverflow.ellipsis : null,
+                  ),
+                ),
+                if (!under) ...buttons,
+              ],
+            ),
+            if (under) Wrap(children: buttons),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _Problem extends StatelessWidget {

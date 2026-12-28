@@ -26,6 +26,7 @@ class RecordCard extends StatelessWidget {
     this.suggesting = false,
     this.selected = false,
     this.target = false,
+    this.uploading = false,
     required this.onTap,
     required this.onDetails,
   });
@@ -45,6 +46,9 @@ class RecordCard extends StatelessWidget {
 
   /// Something is being held over it, to drop.
   final bool target;
+
+  /// More photos of it are on their way.
+  final bool uploading;
 
   /// The AI's name for it, standing in for a missing one.
   final String? suggested;
@@ -113,17 +117,28 @@ class RecordCard extends StatelessWidget {
                           )
                         : Photo(api, record.photos.first),
                   ),
+                  if (uploading)
+                    const Positioned(
+                      left: 6,
+                      top: 6,
+                      child: Pulse(
+                        child: CardBadge(
+                          Icons.cloud_upload_outlined,
+                          'Uploading…',
+                        ),
+                      ),
+                    ),
                   if (inside > 0)
                     Positioned(
                       left: 6,
                       bottom: 6,
-                      child: _Badge(Icons.inventory_2_outlined, '$inside'),
+                      child: CardBadge(Icons.inventory_2_outlined, '$inside'),
                     ),
                   if (record.photos.length > 1)
                     Positioned(
                       right: 6,
                       bottom: 6,
-                      child: _Badge(
+                      child: CardBadge(
                         Icons.photo_library_outlined,
                         '${record.photos.length}',
                       ),
@@ -166,8 +181,8 @@ class RecordCard extends StatelessWidget {
   }
 }
 
-class _Badge extends StatelessWidget {
-  const _Badge(this.icon, this.text);
+class CardBadge extends StatelessWidget {
+  const CardBadge(this.icon, this.text, {super.key});
 
   final IconData icon;
   final String text;

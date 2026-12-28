@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:corrugation/app_router.dart';
@@ -8,6 +9,7 @@ import 'package:corrugation/recent_homes.dart';
 import 'package:corrugation/record_card.dart';
 import 'package:corrugation/record_store.dart';
 import 'package:corrugation/session.dart';
+import 'package:corrugation/upload_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
@@ -156,7 +158,7 @@ void main() {
     ]);
   });
 
-  testWidgets('a failed save keeps the form and uploads only once', (
+  testWidgets('a new item that fails can be put right, uploading only once', (
     tester,
   ) async {
     await open(tester);
@@ -165,13 +167,117 @@ void main() {
     await tap(tester, find.text('Choose photos'));
     server.failing.add('POST /api/record');
     await tap(tester, find.text('Save'));
-    expect(find.text('Couldn’t save: Broken'), findsOneWidget);
-    expect(field('Drill'), findsOneWidget);
+    expect(find.text('Couldn’t add Drill: Broken'), findsOneWidget);
+    await tap(tester, find.text('Couldn’t upload'));
+    await tap(tester, find.text('Edit'));
+    expect(find.byTooltip('Remove photo'), findsOneWidget);
+    await tester.enterText(field('Drill'), 'Hammer');
     server.failing.clear();
     await tap(tester, find.text('Save'));
     expect(server.writes.where((w) => w.endsWith('<photo>')), hasLength(1));
+    expect(body(server.writes.last), containsPair('Title', 'Hammer'));
+    expect(find.text('Hammer'), findsOneWidget);
+    expect(find.text('Drill'), findsNothing);
+    expect(find.byType(UploadCard), findsNothing);
+  });
+
+  testWidgets('a failed item is discarded only when sure', (tester) async {
+    await open(tester);
+    server.failing.add('POST /api/artifact');
+    await tap(tester, find.byTooltip('New item from a photo'));
+    for (final (answer, left) in [
+      ('Cancel', findsOneWidget),
+      ('Discard', findsNothing),
+    ]) {
+      await tap(tester, find.text('More'));
+      await tap(tester, find.text('Discard'));
+      await tap(tester, find.text(answer).last);
+      expect(find.byType(UploadCard), left);
+    }
+    expect(server.records, hasLength(4));
+  });
+
+  testWidgets('more can be added while an item uploads', (tester) async {
+    await open(tester, link: {'r': '1'});
+    final stalled = server.stalled = Completer();
+    await tap(tester, find.byTooltip('New item from a photo'));
+    expect(find.text('Uploading…'), findsOneWidget);
+    await tap(tester, find.byType(UploadCard));
+    await tap(tester, find.byTooltip('New item'));
+    await tester.enterText(field('Name'), 'Drill');
+    await tap(tester, find.text('Use 12'));
+    await tap(tester, find.text('Save'));
+    expect(find.byType(UploadCard), findsNWidgets(2));
     expect(find.text('Drill'), findsOneWidget);
-    expect(find.text('Save'), findsNothing);
+
+    // The server doesn’t know that one is taken yet.
+    await tap(tester, find.byTooltip('New item'));
+    expect(find.text('Use 13'), findsOneWidget);
+    await tester.enterText(field('Reference number'), '12');
+    await tester.pump();
+    expect(find.text('Already in use'), findsOneWidget);
+    await tester.enterText(field('Reference number'), '');
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(server.records, hasLength(4));
+    stalled.complete();
+    // One round trip after another.
+    for (var i = 0; i < 5; i++) {
+      await settle(tester);
+    }
+    expect(find.byType(UploadCard), findsNothing);
+    expect(server.records.skip(4).map((r) => [r['Title'], r['Artifacts']]), [
+      [
+        null,
+        [
+          {'ID': 100},
+          {'ID': 101},
+        ],
+      ],
+      ['Drill', null],
+    ]);
+    expect(picker.sources, [ImageSource.camera, ImageSource.camera]);
+  });
+
+  testWidgets('an upload that fails fits a narrow screen with large text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 700);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await open(tester);
+    server.failing.add('POST /api/artifact');
+    await tap(tester, find.byTooltip('New item from a photo'));
+    expect(find.text('Couldn’t upload'), findsOneWidget);
+    await tap(tester, find.text('More'));
+    expect(find.text('Discard'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('says that something uploads elsewhere', (tester) async {
+    await open(tester, link: {'r': '1'});
+    final stalled = server.stalled = Completer();
+    await tap(tester, find.byTooltip('New item from a photo'));
+    await tap(tester, find.text('World'));
+    expect(find.byType(UploadCard), findsNothing);
+    expect(find.text('Uploading…'), findsOneWidget);
+    await details(tester, 'Kitchen');
+    await tap(tester, find.text('Add photo'));
+    // One on the item, and one for what is elsewhere.
+    expect(find.text('Uploading…'), findsNWidgets(2));
+    stalled.complete();
+    // One round trip after another.
+    for (var i = 0; i < 5; i++) {
+      await settle(tester);
+    }
+    expect(find.text('Uploading…'), findsNothing);
+    expect(server.records[3]['Artifacts'], [
+      {'ID': 101},
+    ]);
   });
 
   testWidgets('a reference number in use can’t be saved', (tester) async {

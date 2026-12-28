@@ -121,7 +121,7 @@ class SettingsForm extends StatefulWidget {
 class _SettingsFormState extends State<SettingsForm> {
   @override
   void dispose() {
-    warnOnLeaving(false);
+    warnOnLeaving(this, false);
     super.dispose();
   }
 
@@ -132,7 +132,7 @@ class _SettingsFormState extends State<SettingsForm> {
 
   @override
   Widget build(BuildContext context) {
-    warnOnLeaving(widget.changed);
+    warnOnLeaving(this, widget.changed);
     final save = widget.changed && !widget.busy ? widget.onSave : null;
     return PopScope(
       canPop: !widget.changed && !widget.busy,

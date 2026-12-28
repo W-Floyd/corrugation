@@ -59,6 +59,10 @@ class FakeServer {
   /// Paths that fail, as "METHOD path".
   final failing = <String>{};
   int nextPhoto = 100;
+  int nextRecord = 50;
+
+  /// Holds up photos until completed.
+  Completer<void>? stalled;
   Map<String, Object?> suggestion = {'status': 'pending'};
   Map<String, Object?> userConfig = {};
   Map<String, Object?> serverConfig = {
@@ -123,6 +127,9 @@ class FakeServer {
       });
     }
     if (path.startsWith('/api/record/') && id != null) {
+      if (request.method == 'GET') {
+        return json(records.singleWhere((r) => r['ID'] == id));
+      }
       return json(_change(request, id));
     }
     if (path.startsWith('/api/artifact/') && request.method == 'DELETE') {
@@ -153,10 +160,11 @@ class FakeServer {
     }
     switch (path) {
       case '/api/record':
-        final added = {'ID': 50, ..._fields(request)};
+        final added = {'ID': nextRecord++, ..._fields(request)};
         records.add(added);
         return json(added);
       case '/api/artifact':
+        await stalled?.future;
         return json(nextPhoto++);
       case '/api/suggest':
         return json(suggestion);
@@ -328,7 +336,11 @@ Future<({Session session, AppRouter router})> openHome(
         onSettings: (_) async {},
         session: session,
         router: router,
-        store: RecordStore(session.api, connect: (_) => server.socket),
+        store: RecordStore(
+          session.api,
+          uploads: session.uploads,
+          connect: (_) => server.socket,
+        ),
       ),
     ),
   );

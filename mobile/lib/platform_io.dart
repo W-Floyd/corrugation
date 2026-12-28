@@ -109,8 +109,8 @@ Future<void> printPdf(Uint8List pdf, String name, {required Size size}) =>
       onLayout: (_) => pdf,
     );
 
-/// Has the browser ask before leaving the page.
-void warnOnLeaving(bool warn) {}
+/// Has the browser ask before leaving the page, while any [owner] wants it to.
+void warnOnLeaving(Object owner, bool warn) {}
 
 /// Leaves for the existing site's sign-in; false if there is none to leave for.
 bool signInOnSite() => false;

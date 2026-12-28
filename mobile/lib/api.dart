@@ -277,6 +277,9 @@ class Api {
     _token() == null ? null : {'token': _token()!},
   ).replace(scheme: server.isScheme('https') ? 'wss' : 'ws');
 
+  Future<Record> record(int id) async =>
+      Record.fromJson(_object(await _get('/api/record/$id')));
+
   Future<List<Record>> allRecords() async =>
       _records(await _get('/api/records', {'global': 'true'}));
 

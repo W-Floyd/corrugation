@@ -13,6 +13,7 @@ import 'recent_homes.dart';
 import 'record_details.dart';
 import 'record_store.dart';
 import 'trials.dart';
+import 'uploads.dart';
 
 /// Changes records on behalf of the page at [context].
 class RecordActions {
@@ -55,7 +56,7 @@ class RecordActions {
   };
 
   Future<void> add(int parent, {List<NewPhoto> photos = const []}) async {
-    final id = await _push<int>(
+    final item = await _push<NewItem>(
       EditPage(
         store: store,
         parentId: parent,
@@ -63,17 +64,50 @@ class RecordActions {
         scan: _scanNumber(null),
       ),
     );
-    if (id == null || !context.mounted) return;
-    final query = {if (parent != 0) 'r': '$parent', 'i': '$id'};
-    parent == _here && !router.query.containsKey('q')
-        ? router.replace(query)
-        : router.open(query);
+    if (item != null && context.mounted) await _sendItem(parent, item);
   }
+
+  /// Edits a new item that failed, before trying again.
+  Future<void> fix(Upload upload) async {
+    final parent = upload.fields!.parentId ?? 0;
+    final item = await _push<NewItem>(
+      EditPage(
+        store: store,
+        parentId: parent,
+        photos: upload.photos,
+        replacing: upload,
+        scan: _scanNumber(null),
+      ),
+    );
+    if (item == null || !context.mounted) return;
+    store.uploads.discard(upload);
+    await _sendItem(parent, item);
+  }
+
+  /// Shows a new item where it is going, and picks it out once there if nothing else has been
+  /// done since.
+  Future<void> _sendItem(int parent, NewItem item) async {
+    final upload = store.uploads.add(item.fields, item.photos);
+    final here = {if (parent != 0) 'r': '$parent'};
+    if (parent != _here ||
+        const ['q', 'like', 'photo'].any(router.query.containsKey)) {
+      router.open(here);
+    }
+    final since = router.query;
+    final id = await upload.done;
+    if (_showing && store.uploads.isEmpty && mapEquals(router.query, since)) {
+      router.replace({...here, 'i': '$id'});
+    }
+  }
+
+  /// Whether nothing covers the page.
+  bool get _showing =>
+      context.mounted && (ModalRoute.of(context)?.isCurrent ?? true);
 
   Future<void> edit(Record record) {
     // Search results may be older.
     final now = _inventory[record.id] ?? record;
-    return _push<int>(
+    return _push<void>(
       EditPage(store: store, record: now, scan: _scanNumber(now)),
     );
   }
@@ -85,34 +119,123 @@ class RecordActions {
   Future<void> addFromPhoto(int parent) async {
     final photo = await _photo(() => takePhoto(context));
     if (photo == null) return;
-    await _attempt('add the photo', () async {
-      final id = await _api.create(
-        RecordFields(parentId: parent),
-        photos: [await photo.upload(_api)],
-      );
-      await store.reload();
-      final added = store.inventory?[id];
-      _say(
-        'Added to ${_nameOf(parent)}',
-        action: added == null ? null : ('Edit', () => edit(added)),
-      );
-    });
+    final id = await store.uploads.add(RecordFields(parentId: parent), [
+      photo,
+    ]).done;
+    if (!_showing) return;
+    final added = store.inventory?[id];
+    _say(
+      'Added to ${_nameOf(parent)}',
+      action: added == null ? null : ('Edit', () => edit(added)),
+    );
   }
+
+  /// Adds a photo to a new item on its way to the server, or that got there meanwhile.
+  Future<void> addPhotoTo(Upload upload) async {
+    final photo = await _photo(
+      canTakePhoto ? () => takePhoto(context) : choosePhoto,
+    );
+    if (photo == null || store.uploads.addTo(upload, [photo])) return;
+    if (store.inventory?[upload.record ?? 0] case final record?) {
+      await addPhotos(record, [photo]);
+    }
+  }
+
+  /// What can be done about an upload that failed.
+  Future<void> showFailed(Upload upload) async {
+    final what = await showModalBottomSheet<VoidCallback>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) {
+        Widget choice(IconData icon, String text, VoidCallback run) => ListTile(
+          leading: Icon(icon),
+          title: Text(text),
+          onTap: () => Navigator.pop(context, run),
+        );
+        return SafeArea(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(title: Text(failure(upload))),
+                choice(Icons.refresh, 'Retry', store.uploads.retry),
+                if (upload.fields != null && upload.record == null)
+                  choice(Icons.edit_outlined, 'Edit', () => fix(upload)),
+                choice(Icons.delete_outline, 'Discard', () => _discard(upload)),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (context.mounted) what?.call();
+  }
+
+  static String failure(Upload upload) =>
+      'Couldn’t add ${switch (upload) {
+        Upload(fields: null, :final name) => 'photos to $name',
+        Upload(name: '') => 'the photo',
+        Upload(:final name) => name,
+      }}: ${upload.error}';
+
+  Future<void> _discard(Upload upload) async {
+    if (await _sure(
+      'Discard it?',
+      'The server doesn’t have all of it, so what is missing would be lost.',
+      'Discard',
+    )) {
+      store.uploads.discard(upload);
+    }
+  }
+
+  /// Whether signing out is fine, though it loses what is still on its way.
+  Future<bool> canSignOut() async {
+    if (store.uploads.isEmpty) return true;
+    final sure = await _sure(
+      'Sign out now?',
+      'What is still uploading would be lost.',
+      'Sign out',
+    );
+    if (sure) store.uploads.clear();
+    return sure;
+  }
+
+  Future<bool> _sure(String title, String text, String yes) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          content: Text(text),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(yes),
+            ),
+          ],
+        ),
+      ) ??
+      false;
 
   Future<void> addPhoto(Record record) async {
     final photo = await _photo(() => takePhoto(context));
     if (photo != null) await addPhotos(record, [photo]);
   }
 
-  Future<void> addPhotos(Record record, List<NewPhoto> photos) {
-    final what = photos.length == 1 ? 'photo' : '${photos.length} photos';
-    return _attempt('add the $what', () async {
-      final ids = [for (final p in photos) await p.upload(_api)];
-      final now = _inventory[record.id] ?? record;
-      await _api.setPhotos(record.id, {...now.photos, ...ids}.toList());
-      await store.reload();
-      _say('${photos.length == 1 ? 'Photo' : what} added to ${now.name}');
-    });
+  Future<void> addPhotos(Record record, List<NewPhoto> photos) async {
+    final upload = store.uploads.addPhotos(record, photos);
+    if (upload == null) return;
+    await upload.done;
+    final count = upload.photos.length;
+    if (_showing) {
+      _say(
+        '${count == 1 ? 'Photo' : '$count photos'} added to '
+        '${_nameOf(record.id)}',
+      );
+    }
   }
 
   Future<void> move(Record record) async {
@@ -147,30 +270,16 @@ class RecordActions {
     final now = _inventory[record.id] ?? record;
     final inside = _inventory.childrenOf(now.id).length;
     final parent = now.parentId ?? 0;
-    final sure = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Delete ${now.name}?'),
-        content: Text(
-          [
-            'This can’t be undone.',
-            if (now.photos.isNotEmpty) 'Its photos are deleted too.',
-            if (inside > 0) 'What is inside moves to ${_nameOf(parent)}.',
-          ].join(' '),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+    final sure = await _sure(
+      'Delete ${now.name}?',
+      [
+        'This can’t be undone.',
+        if (now.photos.isNotEmpty) 'Its photos are deleted too.',
+        if (inside > 0) 'What is inside moves to ${_nameOf(parent)}.',
+      ].join(' '),
+      'Delete',
     );
-    if (sure != true || !context.mounted) return;
+    if (!sure || !context.mounted) return;
     await _attempt('delete ${now.name}', () async {
       final inIt = _here == now.id;
       await _api.delete(now.id);

@@ -5,14 +5,24 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'api.dart';
 import 'inventory.dart';
+import 'uploads.dart';
 
 /// All records, kept current by the server's live updates.
 class RecordStore extends ChangeNotifier {
-  RecordStore(this.api, {WebSocketChannel Function(Uri)? connect})
-    : _connect = connect ?? WebSocketChannel.connect;
+  RecordStore(
+    this.api, {
+    Uploads? uploads,
+    WebSocketChannel Function(Uri)? connect,
+  }) : _connect = connect ?? WebSocketChannel.connect,
+       uploads = uploads ?? Uploads(api) {
+    this.uploads.refresh = reload;
+  }
 
   final Api api;
   final WebSocketChannel Function(Uri) _connect;
+
+  /// What is still on its way to the server.
+  final Uploads uploads;
 
   /// Null until first loaded.
   Inventory? inventory;
@@ -37,6 +47,7 @@ class RecordStore extends ChangeNotifier {
 
   void start() {
     reload();
+    uploads.start();
     _listen();
   }
 
@@ -112,6 +123,7 @@ class RecordStore extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    if (uploads.refresh == reload) uploads.refresh = null;
     _retry?.cancel();
     _socket?.sink.close();
     _events.close();

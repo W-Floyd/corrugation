@@ -84,10 +84,15 @@ Future<void> printPdf(Uint8List pdf, String name, {required Size size}) async {
 
 final _ask = ((web.Event e) => e.preventDefault()).toJS;
 
-/// Has the browser ask before leaving the page.
-void warnOnLeaving(bool warn) => warn
-    ? web.window.addEventListener('beforeunload', _ask)
-    : web.window.removeEventListener('beforeunload', _ask);
+final _unsaved = <Object>{};
+
+/// Has the browser ask before leaving the page, while any [owner] wants it to.
+void warnOnLeaving(Object owner, bool warn) {
+  warn ? _unsaved.add(owner) : _unsaved.remove(owner);
+  _unsaved.isNotEmpty
+      ? web.window.addEventListener('beforeunload', _ask)
+      : web.window.removeEventListener('beforeunload', _ask);
+}
 
 /// Leaves for the existing site's sign-in, which comes back here.
 bool signInOnSite() {

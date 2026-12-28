@@ -16,6 +16,7 @@ import 'pulse.dart';
 import 'record_card.dart';
 import 'record_store.dart';
 import 'suggestions.dart';
+import 'uploads.dart';
 
 /// Edits a record, or writes a new one. Pops with its ID once saved.
 class EditPage extends StatefulWidget {
@@ -26,11 +27,13 @@ class EditPage extends StatefulWidget {
     this.parentId = 0,
     this.photos = const [],
     this.scan,
+    this.replacing,
   });
 
   final RecordStore store;
 
-  /// Null to add one, to [parentId], starting with [photos].
+  /// Null to add one, to [parentId], starting with [photos]. That completes with a [NewItem]
+  /// for the caller to send.
   final Record? record;
   final int parentId;
   final List<NewPhoto> photos;
@@ -38,9 +41,14 @@ class EditPage extends StatefulWidget {
   /// Reads a reference number off a label with the camera; null without one.
   final Future<String?> Function()? scan;
 
+  /// The new item to start from, which failed as it was.
+  final Upload? replacing;
+
   @override
   State<EditPage> createState() => _EditPageState();
 }
+
+typedef NewItem = ({RecordFields fields, List<NewPhoto> photos});
 
 typedef _Change = ({String label, TextEditingController field, String text});
 
@@ -50,12 +58,14 @@ class _EditPageState extends State<EditPage> {
       ? RecordFields(parentId: widget.parentId)
       : RecordFields.of(_record);
 
-  late final _title = TextEditingController(text: _before.title);
-  late final _ref = TextEditingController(text: _before.ref);
+  late final _start = widget.replacing?.fields ?? _before;
+
+  late final _title = TextEditingController(text: _start.title);
+  late final _ref = TextEditingController(text: _start.ref);
   late final _quantity = TextEditingController(
-    text: _before.quantity?.toString() ?? '',
+    text: _start.quantity?.toString() ?? '',
   );
-  late final _description = TextEditingController(text: _before.description);
+  late final _description = TextEditingController(text: _start.description);
   late bool _unsuggested = _before.unsuggested;
 
   late final List<int> _photos = [...?_record?.photos];
@@ -93,15 +103,33 @@ class _EditPageState extends State<EditPage> {
       _fields != _before || _added.isNotEmpty || _removed.isNotEmpty;
 
   bool get _refTaken =>
-      widget.store.inventory?.refTaken(_ref.text, except: _record?.id) ?? false;
+      (widget.store.inventory?.refTaken(_ref.text, except: _record?.id) ??
+          false) ||
+      _pendingRefs.contains(_ref.text.trim());
+
+  /// Those of new items the server doesn't know of yet.
+  Iterable<String> get _pendingRefs =>
+      widget.store.uploads.refs(except: widget.replacing);
 
   /// The next number, or the next after the prefix typed.
   String? get _readyRef => _ref.text.isEmpty
-      ? _nextRef?.toString()
-      : nextWithPrefix(
-          _ref.text,
-          widget.store.inventory?.refs(except: _record?.id) ?? const [],
-        );
+      ? _nextFree
+      : nextWithPrefix(_ref.text, [
+          ...?widget.store.inventory?.refs(except: _record?.id),
+          ..._pendingRefs,
+        ]);
+
+  String? get _nextFree {
+    var next = _nextRef;
+    if (next == null) return null;
+    final pending = _pendingRefs.toSet();
+    while (pending.contains('$next') ||
+        (pending.isNotEmpty &&
+            widget.store.inventory!.refTaken('$next', except: _record?.id))) {
+      next = next! + 1;
+    }
+    return '$next';
+  }
 
   void _useRef(String ref) => _ref.value = TextEditingValue(
     text: ref,
@@ -149,7 +177,7 @@ class _EditPageState extends State<EditPage> {
 
   @override
   void dispose() {
-    warnOnLeaving(false);
+    warnOnLeaving(this, false);
     _events.cancel();
     widget.store.removeListener(_update);
     for (final text in [_title, _ref, _quantity, _description]) {
@@ -230,33 +258,32 @@ class _EditPageState extends State<EditPage> {
   Future<void> _save() async {
     if (_saving) return;
     FocusManager.instance.primaryFocus?.unfocus();
+    final record = _record;
+    if (record == null) {
+      return Navigator.pop<NewItem>(context, (fields: _fields, photos: _added));
+    }
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
       final added = [for (final p in _added) await p.upload(_api)];
-      final int id;
-      if (_record == null) {
-        id = await _api.create(_fields, photos: added);
-      } else {
-        id = _record.id;
-        final now = widget.store.inventory?[id] ?? _record;
-        final was = RecordFields.of(now);
-        final fields = _fields.onto(was, since: _before);
-        if (fields != was) await _api.update(id, fields);
-        if (added.isNotEmpty) {
-          await _api.setPhotos(id, [
-            ...{...now.photos, ...added}.difference(_removed),
-          ]);
-        }
-        // Last, as it can't be undone.
-        for (final photo in _removed) {
-          await _api.deletePhoto(photo);
-        }
+      final id = record.id;
+      final now = widget.store.inventory?[id] ?? record;
+      final was = RecordFields.of(now);
+      final fields = _fields.onto(was, since: _before);
+      if (fields != was) await _api.update(id, fields);
+      if (added.isNotEmpty) {
+        await _api.setPhotos(id, [
+          ...{...now.photos, ...added}.difference(_removed),
+        ]);
+      }
+      // Last, as it can't be undone.
+      for (final photo in _removed) {
+        await _api.deletePhoto(photo);
       }
       await widget.store.reload();
-      if (mounted) Navigator.pop(context, id);
+      if (mounted) Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -309,7 +336,7 @@ class _EditPageState extends State<EditPage> {
 
   @override
   Widget build(BuildContext context) {
-    warnOnLeaving(_changed);
+    warnOnLeaving(this, _changed);
     final inventory = widget.store.inventory;
     final parent = inventory?[_before.parentId ?? 0];
     final readyRef = _readyRef;

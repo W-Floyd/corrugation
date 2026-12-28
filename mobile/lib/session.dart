@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'api.dart';
+import 'uploads.dart';
 
 enum SessionState { checking, unreachable, signedOut, ready }
 
@@ -29,6 +30,9 @@ class Session extends ChangeNotifier {
 
   final Future<void> Function(String? token) _saveToken;
   late final Api api;
+
+  /// Kept here to outlast having to sign in again.
+  late final uploads = Uploads(api);
 
   String? _token;
   String? get token => _token;
@@ -102,6 +106,7 @@ class Session extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    uploads.dispose();
     api.close();
     super.dispose();
   }
