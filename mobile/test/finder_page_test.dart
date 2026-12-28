@@ -1,7 +1,9 @@
 import 'dart:convert';
 
 import 'package:corrugation/finder_page.dart';
+import 'package:corrugation/inventory.dart';
 import 'package:corrugation/label_camera.dart';
+import 'package:corrugation/label_pick.dart';
 import 'package:corrugation/place.dart';
 import 'package:corrugation/record_store.dart';
 import 'package:corrugation/session.dart';
@@ -17,7 +19,7 @@ import 'fake_server.dart';
 void main() {
   late FakeServer server;
   Query? opened;
-  int? home;
+  Object? picked;
 
   // The camera view repaints for as long as it shows, so never settles.
   Future<void> tap(WidgetTester tester, Finder what) async {
@@ -30,7 +32,7 @@ void main() {
     WidgetTester tester,
     int target, {
     bool camera = false,
-    bool moving = false,
+    LabelPick Function(Record)? pick,
   }) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('flutter.baseflow.com/permissions/methods'),
@@ -50,25 +52,25 @@ void main() {
     addTearDown(store.dispose);
     store.start();
     await store.reload();
-    opened = home = null;
+    opened = picked = null;
     await tester.pumpWidget(
       MaterialApp(
         home: Builder(
           builder: (context) => TextButton(
             onPressed: () async {
-              final record = store.inventory![target];
+              final record = store.inventory![target]!;
               final got = await Navigator.push<Object>(
                 context,
                 MaterialPageRoute(
                   builder: (_) => FinderPage(
                     settings: Settings(server: session.server),
                     store: store,
-                    target: moving ? null : record,
-                    moving: moving ? record : null,
+                    target: pick == null ? record : null,
+                    pick: pick?.call(record),
                   ),
                 ),
               );
-              moving ? home = got as int? : opened = got as Query?;
+              pick == null ? opened = got as Query? : picked = got;
             },
             child: const Text('Start'),
           ),
@@ -256,36 +258,69 @@ void main() {
     await tester.pump();
   }
 
-  // Moving the tool box, which is in the garage and holds the iron.
-  for (final (label, want, says) in [
-    ('?r=4', 4, null),
-    ('?l=CZM1', null, 'Tool box is in Garage already'),
-    ('?r=2', null, 'That is Tool box itself'),
-    ('?r=3', null, 'Iron is inside Tool box'),
-    ('?r=99', null, null),
+  // For the tool box, which is in the garage and holds the iron.
+  for (final (pick, title, label, want, says) in [
+    (LabelPick.home, 'Move Tool box', '?r=4', 4, null),
+    (
+      LabelPick.home,
+      'Move Tool box',
+      '?l=CZM1',
+      null,
+      'Tool box is in Garage already',
+    ),
+    (LabelPick.home, 'Move Tool box', '?r=2', null, 'That is Tool box itself'),
+    (LabelPick.home, 'Move Tool box', '?r=3', null, 'Iron is inside Tool box'),
+    (LabelPick.home, 'Move Tool box', '?r=99', null, 'No item has this label'),
+    (LabelPick.number, 'Number Tool box', '?l=%20CzM18', 'CzM18', null),
+    (
+      LabelPick.number,
+      'Number Tool box',
+      '?l=czm1',
+      null,
+      'czm1 is the label of Garage already',
+    ),
+    (
+      LabelPick.number,
+      'Number Tool box',
+      '?r=2',
+      null,
+      'This label has no reference number',
+    ),
+    (
+      (Record _) => LabelPick.number(null),
+      'Number the new item',
+      '?l=CZM18',
+      'CZM18',
+      null,
+    ),
   ]) {
-    testWidgets('moving to $label by camera gives $want', (tester) async {
+    testWidgets('$title: $label by camera gives $want', (tester) async {
       final told = fakeCamera(tester);
-      await start(tester, 2, camera: true, moving: true);
-      expect(find.text('Move Tool box'), findsOneWidget);
+      await start(tester, 2, camera: true, pick: pick);
+      expect(find.text(title), findsOneWidget);
       await showLabel(tester, 'https://box.example/$label');
       // Seeing it isn't picking it.
       await tester.pump(const Duration(milliseconds: 300));
-      expect(home, isNull);
-      expect(find.text('Move Tool box'), findsOneWidget);
+      expect(picked, isNull);
+      expect(find.text(title), findsOneWidget);
       await tester.longPressAt(const Offset(200, 450));
       await tester.pump();
       expect(told.where((t) => t.startsWith('snap')), isEmpty);
       await showLabel(tester, 'https://box.example/$label');
       await tap(tester, find.byType(LabelCamera));
-      expect(home, want);
-      expect(
-        find.text('Move Tool box'),
-        want == null ? findsOneWidget : findsNothing,
-      );
+      expect(picked, want);
+      expect(find.text(title), want == null ? findsOneWidget : findsNothing);
       if (says != null) expect(find.text(says), findsOneWidget);
     });
   }
+
+  testWidgets('an item keeps the label it has', (tester) async {
+    fakeCamera(tester);
+    await start(tester, 1, camera: true, pick: LabelPick.number);
+    await showLabel(tester, 'https://box.example/?l=CZM1');
+    await tap(tester, find.byType(LabelCamera));
+    expect(picked, 'CZM1');
+  });
 
   // The view is 800 x 600, so what is snapped is 270 square.
   for (final (where, at, want) in [

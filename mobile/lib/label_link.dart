@@ -1,9 +1,15 @@
 /// The record a label's QR code names: by reference number (`?l=`) or ID (`?r=`).
 class LabelLink {
-  const LabelLink.ref(String this.ref) : id = null;
-  const LabelLink.id(int this.id) : ref = null;
+  const LabelLink.ref(String this.ref, {String? written})
+    : id = null,
+      written = written ?? ref;
+  const LabelLink.id(int this.id) : ref = null, written = null;
 
+  /// In lower case, as labels lead to records whatever the case.
   final String? ref;
+
+  /// [ref] as the label has it.
+  final String? written;
   final int? id;
 
   @override
@@ -14,7 +20,7 @@ class LabelLink {
   int get hashCode => Object.hash(ref, id);
 
   @override
-  String toString() => ref ?? '#$id';
+  String toString() => written ?? '#$id';
 }
 
 /// Host plus any non-default port, so http and https forms of a site compare equal.
@@ -50,6 +56,6 @@ LabelLink? parseLabelLink(String raw, Set<String> sites) {
     final n = int.parse(id);
     return n == 0 ? null : LabelLink.id(n);
   }
-  final ref = normalizeRef(query['l']?.first ?? '');
-  return ref.isEmpty ? null : LabelLink.ref(ref);
+  final ref = (query['l']?.first ?? '').trim();
+  return ref.isEmpty ? null : LabelLink.ref(normalizeRef(ref), written: ref);
 }

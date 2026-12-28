@@ -1,12 +1,16 @@
 import 'dart:convert';
 
 import 'package:corrugation/app_router.dart';
+import 'package:corrugation/edit_page.dart';
 import 'package:corrugation/inventory.dart';
 import 'package:corrugation/move_page.dart';
 import 'package:corrugation/recent_homes.dart';
 import 'package:corrugation/record_card.dart';
+import 'package:corrugation/record_store.dart';
+import 'package:corrugation/session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/testing.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 
 import 'fake_server.dart';
@@ -416,6 +420,28 @@ void main() {
         find.text('Move Iron'),
         want == null ? findsOneWidget : findsNothing,
       );
+    });
+  }
+
+  for (final (scanned, want) in [('CZM18', 'CZM18'), (null, 'old')]) {
+    testWidgets('scanning $scanned leaves the number $want', (tester) async {
+      server = FakeServer();
+      final session = Session(
+        Uri.parse('https://box.example'),
+        saveToken: (_) async {},
+        client: MockClient(server.answer),
+      );
+      final store = RecordStore(session.api, connect: (_) => server.socket);
+      addTearDown(store.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: EditPage(store: store, scan: () async => scanned),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(field('Reference number'), 'old');
+      await tap(tester, find.byTooltip('Scan label'));
+      expect(field(want), findsOneWidget);
     });
   }
 

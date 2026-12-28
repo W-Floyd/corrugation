@@ -42,8 +42,8 @@ rm -rf ../dist/app && cp -R build/web ../dist/app
 - **Find in browsers** (experimental, over https): turn it on in settings, per device. It reads labels
   and searches for what you hold on, but doesn't point out look-alikes. The line at the bottom shows
   what the camera gives and how fast it is read.
-- **Move by camera**: **Scan label** on the Move page, wherever Find is offered. Tap a box in view to
-  move the item there.
+- **Scan label**, wherever Find is offered: tap a label in view to move an item to that box, from the
+  Move page, or to give an item the number of a label just stuck on it, from its form.
 - **Print labels**: QR labels for new boxes, or for what is in a container. The server draws them
   (`backend/labels`), so the existing site prints the same.
 - **Webcam** (desktop browsers, over https): takes photos wherever a phone would use its camera. Rotate

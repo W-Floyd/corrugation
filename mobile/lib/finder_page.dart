@@ -10,6 +10,7 @@ import 'finder_overlay.dart';
 import 'inventory.dart';
 import 'label_camera.dart';
 import 'label_link.dart';
+import 'label_pick.dart';
 import 'label_tracker.dart';
 import 'look_alikes.dart';
 import 'photo.dart';
@@ -20,15 +21,15 @@ import 'suggestions.dart';
 
 /// Live camera view that names labelled boxes and points out those holding the item searched for.
 ///
-/// Pops with the query of the site page to open or, given something to move, with the ID of the box
-/// tapped.
+/// Pops with the query of the site page to open or, given something to pick a label for, with what
+/// the one tapped gives.
 class FinderPage extends StatefulWidget {
   const FinderPage({
     super.key,
     required this.settings,
     required this.store,
     this.target,
-    this.moving,
+    this.pick,
   });
 
   final Settings settings;
@@ -37,8 +38,7 @@ class FinderPage extends StatefulWidget {
   /// What to look for from the start.
   final Record? target;
 
-  /// What a box is being picked for.
-  final Record? moving;
+  final LabelPick? pick;
 
   @override
   State<FinderPage> createState() => _FinderPageState();
@@ -250,8 +250,10 @@ class _FinderPageState extends State<FinderPage>
     }
     final label = _tracker.hitTest(details.localPosition);
     final record = label == null ? null : _inventory?.resolve(label.link);
-    if (record != null) {
-      widget.moving == null ? _showBox(record) : _moveTo(record);
+    if (widget.pick case final pick? when label != null && _inventory != null) {
+      _pick(pick, label.link, record);
+    } else if (record != null) {
+      _showBox(record);
     } else if (_cameraAllowed == true &&
         _cameraError == null &&
         _camera.canFocus) {
@@ -261,25 +263,14 @@ class _FinderPageState extends State<FinderPage>
     }
   }
 
-  void _moveTo(Record box) {
-    final moving = widget.moving!;
-    if (_inventory!.canHold(box.id, moving)) {
-      Navigator.pop(context, box.id);
-      return;
+  void _pick(LabelPick pick, LabelLink link, Record? record) {
+    final (:value, :why) = pick.choose(_inventory!, link, record);
+    final messenger = ScaffoldMessenger.of(context)..clearSnackBars();
+    if (value != null) {
+      Navigator.pop(context, value);
+    } else {
+      messenger.showSnackBar(SnackBar(content: Text(why!)));
     }
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            box.id == moving.id
-                ? 'That is ${moving.name} itself'
-                : _inventory![moving.id]?.parentId == box.id
-                ? '${moving.name} is in ${box.name} already'
-                : '${box.name} is inside ${moving.name}',
-          ),
-        ),
-      );
   }
 
   /// Snaps what is around the finger, and shows the items that look like it.
@@ -406,7 +397,7 @@ class _FinderPageState extends State<FinderPage>
               // The camera view ignores touches, so claim them here.
               behavior: HitTestBehavior.opaque,
               onTapUp: _onTap,
-              onLongPressStart: widget.moving == null ? _onHold : null,
+              onLongPressStart: widget.pick == null ? _onHold : null,
               onScaleStart: (_) => _zoomStart = _camera.zoom.value,
               onScaleUpdate: (d) {
                 if (d.pointerCount < 2) return;
@@ -423,8 +414,9 @@ class _FinderPageState extends State<FinderPage>
                 tracker: _tracker,
                 inventory: inventory,
                 holders: _holders,
-                pickable: switch (widget.moving) {
-                  final moving? => (r) => inventory.canHold(r.id, moving),
+                pickable: switch (widget.pick) {
+                  final pick? =>
+                    (link, r) => pick.choose(inventory, link, r).value != null,
                   null => null,
                 },
                 lookAlikes: _lookAlikes,
@@ -455,7 +447,10 @@ class _FinderPageState extends State<FinderPage>
             padding: const EdgeInsets.all(12),
             child: Column(
               children: [
-                widget.moving == null ? _searchBar() : _moveBar(),
+                switch (widget.pick) {
+                  final pick? => _pickBar(pick),
+                  null => _searchBar(),
+                },
                 if (_inventory == null && widget.store.error != null)
                   Card(
                     child: ListTile(
@@ -578,16 +573,12 @@ class _FinderPageState extends State<FinderPage>
     ],
   );
 
-  Widget _moveBar() => Card(
+  Widget _pickBar(LabelPick pick) => Card(
     child: ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 8),
       leading: const BackButton(),
-      title: Text(
-        'Move ${widget.moving!.name}',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      subtitle: const Text('Tap the box to move it to'),
+      title: Text(pick.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(pick.hint),
       trailing: _torch(),
     ),
   );

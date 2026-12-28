@@ -5,6 +5,7 @@ import 'api.dart';
 import 'app_router.dart';
 import 'edit_page.dart';
 import 'inventory.dart';
+import 'label_pick.dart';
 import 'move_page.dart';
 import 'new_photo.dart';
 import 'place.dart';
@@ -20,7 +21,7 @@ class RecordActions {
     required this.store,
     required this.router,
     required this.find,
-    required this.scanHome,
+    required this.scan,
   });
 
   final BuildContext context;
@@ -30,8 +31,8 @@ class RecordActions {
   /// Looks for a record with the camera.
   final void Function(Record) find;
 
-  /// Picks where to move a record with the camera.
-  final Future<int?> Function(Record) scanHome;
+  /// Picks a label with the camera.
+  final Future<T?> Function<T>(LabelPick) scan;
 
   /// Photos searched by, under the name the link gives them.
   final searchPhotos = <String, Uint8List>{};
@@ -55,7 +56,12 @@ class RecordActions {
 
   Future<void> add(int parent, {List<NewPhoto> photos = const []}) async {
     final id = await _push<int>(
-      EditPage(store: store, parentId: parent, photos: photos),
+      EditPage(
+        store: store,
+        parentId: parent,
+        photos: photos,
+        scan: _scanNumber(null),
+      ),
     );
     if (id == null || !context.mounted) return;
     final query = {if (parent != 0) 'r': '$parent', 'i': '$id'};
@@ -64,11 +70,16 @@ class RecordActions {
         : router.open(query);
   }
 
-  Future<void> edit(Record record) =>
-      // Search results may be older.
-      _push<int>(
-        EditPage(store: store, record: _inventory[record.id] ?? record),
-      );
+  Future<void> edit(Record record) {
+    // Search results may be older.
+    final now = _inventory[record.id] ?? record;
+    return _push<int>(
+      EditPage(store: store, record: now, scan: _scanNumber(now)),
+    );
+  }
+
+  Future<String?> Function()? _scanNumber(Record? record) =>
+      canFindByCamera ? () => scan(LabelPick.number(record)) : null;
 
   /// Makes a record of just a photo, to be described later or by the AI.
   Future<void> addFromPhoto(int parent) async {
@@ -110,7 +121,7 @@ class RecordActions {
       MovePage(
         record: now,
         inventory: _inventory,
-        scan: canFindByCamera ? () => scanHome(now) : null,
+        scan: canFindByCamera ? () => scan(LabelPick.home(now)) : null,
       ),
     );
     if (to == null) return;

@@ -25,6 +25,7 @@ class EditPage extends StatefulWidget {
     this.record,
     this.parentId = 0,
     this.photos = const [],
+    this.scan,
   });
 
   final RecordStore store;
@@ -33,6 +34,9 @@ class EditPage extends StatefulWidget {
   final Record? record;
   final int parentId;
   final List<NewPhoto> photos;
+
+  /// Reads a reference number off a label with the camera; null without one.
+  final Future<String?> Function()? scan;
 
   @override
   State<EditPage> createState() => _EditPageState();
@@ -103,6 +107,11 @@ class _EditPageState extends State<EditPage> {
     text: ref,
     selection: TextSelection.collapsed(offset: ref.length),
   );
+
+  Future<void> _scanRef() async {
+    final ref = await widget.scan!();
+    if (ref != null && mounted) _useRef(ref);
+  }
 
   /// Tab completes a prefix. An empty field is only passed through, as it may be left blank.
   KeyEventResult _onRefKey(FocusNode _, KeyEvent event) {
@@ -435,12 +444,22 @@ class _EditPageState extends State<EditPage> {
                                     ? 'If blank, a code in the photos is used'
                                     : null,
                                 errorText: _refTaken ? 'Already in use' : null,
-                                suffixIcon: readyRef == null
-                                    ? null
-                                    : TextButton(
+                                suffixIcon: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (readyRef != null)
+                                      TextButton(
                                         onPressed: () => _useRef(readyRef),
                                         child: Text('Use $readyRef'),
                                       ),
+                                    if (widget.scan != null)
+                                      IconButton(
+                                        tooltip: 'Scan label',
+                                        icon: const Icon(Icons.qr_code_scanner),
+                                        onPressed: _scanRef,
+                                      ),
+                                  ],
+                                ),
                                 border: const OutlineInputBorder(),
                               ),
                             ),

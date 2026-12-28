@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'inventory.dart';
+import 'label_link.dart';
 import 'label_tracker.dart';
 import 'look_alikes.dart';
 
@@ -30,8 +31,9 @@ class FinderOverlay extends CustomPainter {
   /// Matches by the record holding them; null when not searching.
   final Map<int, List<Record>>? holders;
 
-  /// Whether a box can be picked, if that is what for; those that can't are muted.
-  final bool Function(Record)? pickable;
+  /// Whether a label can be picked, if that is what for; those that can't are muted. The record is
+  /// the one it leads to.
+  final bool Function(LabelLink, Record?)? pickable;
 
   final LookAlikes lookAlikes;
 
@@ -62,7 +64,8 @@ class FinderOverlay extends CustomPainter {
   }
 
   void _paintLabel(Canvas canvas, Size size, TrackedLabel label, Record? r) {
-    final muted = holders != null || r == null || !(pickable?.call(r) ?? true);
+    final muted =
+        holders != null || !(pickable?.call(label.link, r) ?? r != null);
     final color = muted ? _mutedColor : _boxColor;
     canvas.drawPath(
       Path()..addPolygon(label.corners, true),
@@ -72,7 +75,9 @@ class FinderOverlay extends CustomPainter {
         ..strokeWidth = 2,
     );
     final text = r == null
-        ? '${label.link} – unknown'
+        ? muted
+              ? '${label.link} – unknown'
+              : '${label.link}'
         : muted
         ? r.ref ?? r.name
         : r.name;

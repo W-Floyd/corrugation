@@ -11,6 +11,7 @@ import 'app_router.dart';
 import 'commands.dart';
 import 'finder_page.dart';
 import 'inventory.dart';
+import 'label_pick.dart';
 import 'labels_page.dart';
 import 'place.dart';
 import 'platform.dart';
@@ -63,7 +64,7 @@ class _HomePageState extends State<HomePage> {
     store: _store,
     router: _router,
     find: _find,
-    scanHome: _scanHome,
+    scan: _scan,
   );
   late final _changes = Listenable.merge([
     _store,
@@ -675,11 +676,11 @@ class _HomePageState extends State<HomePage> {
     if (link != null && mounted) _open(link);
   }
 
-  Future<int?> _scanHome(Record moving) => Navigator.push<int>(
+  Future<T?> _scan<T>(LabelPick pick) => Navigator.push<T>(
     context,
     MaterialPageRoute(
       builder: (_) =>
-          FinderPage(settings: widget.settings, store: _store, moving: moving),
+          FinderPage(settings: widget.settings, store: _store, pick: pick),
     ),
   );
 
