@@ -68,6 +68,7 @@ class _HomePageState extends State<HomePage> {
     context,
     store: _store,
     router: _router,
+    settings: () => widget.settings,
     find: _find,
     scan: _scan,
   );

@@ -32,9 +32,13 @@ const canSpotLookAlikes = false;
 /// The browser asks once the camera is opened.
 Future<bool> askForCamera() async => true;
 
+/// Whether it takes photos too.
+const hasPhotoCamera = false;
+
 Widget labelCameraView({
   required void Function(CameraCall) onCreated,
   required void Function(String event, Object? arguments) onEvent,
+  bool photos = false,
 }) => BrowserLabelCamera(onCreated: onCreated, onEvent: onEvent);
 
 Webcam newWebcam() => BrowserWebcam();

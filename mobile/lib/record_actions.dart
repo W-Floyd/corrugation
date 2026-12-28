@@ -3,15 +3,18 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'app_router.dart';
+import 'capture_page.dart';
 import 'edit_page.dart';
 import 'inventory.dart';
 import 'label_pick.dart';
 import 'move_page.dart';
 import 'new_photo.dart';
 import 'place.dart';
+import 'platform.dart';
 import 'recents.dart';
 import 'record_details.dart';
 import 'record_store.dart';
+import 'settings.dart';
 import 'trials.dart';
 import 'uploads.dart';
 
@@ -21,6 +24,7 @@ class RecordActions {
     this.context, {
     required this.store,
     required this.router,
+    required this.settings,
     required this.find,
     required this.scan,
   });
@@ -28,6 +32,7 @@ class RecordActions {
   final BuildContext context;
   final RecordStore store;
   final AppRouter router;
+  final Settings Function() settings;
 
   /// Looks for a record with the camera.
   final void Function(Record) find;
@@ -117,17 +122,41 @@ class RecordActions {
   Future<String?> Function()? _scanNumber(Record? record) =>
       canFindByCamera ? () => scan(LabelPick.number(record)) : null;
 
-  /// Makes a record of just a photo, to be described later or by the AI.
+  /// Makes records of just photos, to be described later or by the AI.
   Future<void> addFromPhoto(int parent) async {
+    if (hasPhotoCamera && await askForCamera()) {
+      if (!context.mounted) return;
+      final items = <Upload>[];
+      final elsewhere = await _push<bool>(
+        CapturePage(
+          settings: settings(),
+          store: store,
+          parent: parent,
+          place: _nameOf(parent),
+          onItem: items.add,
+        ),
+      );
+      if (elsewhere != true) {
+        if (items.isNotEmpty) await _sayAdded(parent, items);
+        return;
+      }
+    }
+    if (!context.mounted) return;
     final photo = await _photo(() => takePhoto(context));
     if (photo == null) return;
-    final id = await store.uploads.add(RecordFields(parentId: parent), [
-      photo,
-    ]).done;
+    await _sayAdded(parent, [
+      store.uploads.add(RecordFields(parentId: parent), [photo]),
+    ]);
+  }
+
+  /// Once they are all there.
+  Future<void> _sayAdded(int parent, List<Upload> items) async {
+    final ids = await Future.wait(items.map((u) => u.done));
     if (!_showing) return;
-    final added = store.inventory?[id];
+    final added = ids.length > 1 ? null : store.inventory?[ids.single];
     _say(
-      'Added to ${_nameOf(parent)}',
+      '${ids.length == 1 ? 'Added' : 'Added ${ids.length} items'} to '
+      '${_nameOf(parent)}',
       action: added == null ? null : ('Edit', () => edit(added)),
     );
   }

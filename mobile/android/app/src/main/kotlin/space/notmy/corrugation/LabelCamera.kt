@@ -10,6 +10,8 @@ import android.hardware.camera2.TotalCaptureResult
 import android.os.SystemClock
 import android.util.Log
 import android.util.Size
+import android.view.OrientationEventListener
+import android.view.Surface
 import android.view.View
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2Interop
@@ -19,6 +21,8 @@ import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
@@ -35,6 +39,7 @@ import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -46,7 +51,11 @@ class LabelCameraFactory(
     private val messenger: BinaryMessenger,
 ) : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
     override fun create(context: Context, viewId: Int, args: Any?): PlatformView =
-        LabelCamera(activity, MethodChannel(messenger, "corrugation/label_camera/$viewId"))
+        LabelCamera(
+            activity,
+            MethodChannel(messenger, "corrugation/label_camera/$viewId"),
+            takesPhotos = (args as? Map<*, *>)?.get("photos") == true,
+        )
 }
 
 /**
@@ -57,6 +66,8 @@ class LabelCameraFactory(
 class LabelCamera(
     private val activity: FlutterActivity,
     private val channel: MethodChannel,
+    /** At the cost of reading labels from less far away. */
+    takesPhotos: Boolean,
 ) : PlatformView, MethodChannel.MethodCallHandler {
     private val view = PreviewView(activity).apply {
         // A TextureView, which Flutter can draw over.
@@ -82,6 +93,27 @@ class LabelCamera(
     /** Waits for the next whole frame. */
     private val wantsAll = AtomicReference<MethodChannel.Result?>()
 
+    private val photos = if (!takesPhotos) null else ImageCapture.Builder()
+        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+        .setJpegQuality(90)
+        .setResolutionSelector(
+            ResolutionSelector.Builder().setAspectRatioStrategy(SHAPE).build()
+        )
+        .build()
+
+    /** Has photos upright by how the phone is held, as the screen may be kept from turning. */
+    private val held = object : OrientationEventListener(activity) {
+        override fun onOrientationChanged(degrees: Int) {
+            if (degrees == ORIENTATION_UNKNOWN) return
+            photos?.targetRotation = when (degrees) {
+                in 45 until 135 -> Surface.ROTATION_270
+                in 135 until 225 -> Surface.ROTATION_180
+                in 225 until 315 -> Surface.ROTATION_90
+                else -> Surface.ROTATION_0
+            }
+        }
+    }
+
     /** Which lens is in use, and how it is set. */
     @Volatile private var optics = ""
     private var statsAt = 0L
@@ -95,6 +127,7 @@ class LabelCamera(
 
     init {
         channel.setMethodCallHandler(this)
+        if (photos != null) held.enable()
         val future = ProcessCameraProvider.getInstance(activity)
         future.addListener({
             if (disposed) return@addListener
@@ -109,26 +142,22 @@ class LabelCamera(
 
     private fun bind(provider: ProcessCameraProvider) {
         this.provider = provider
-        // Preview and frames must share a shape, or marks drawn from one won't line up on the other.
-        val shape = AspectRatioStrategy(
-            AspectRatio.RATIO_4_3, AspectRatioStrategy.FALLBACK_RULE_AUTO
-        )
         val preview = Preview.Builder()
             .setResolutionSelector(
-                ResolutionSelector.Builder().setAspectRatioStrategy(shape).build()
+                ResolutionSelector.Builder().setAspectRatioStrategy(SHAPE).build()
             )
             .build()
             .apply { surfaceProvider = view.surfaceProvider }
         // Range is limited by pixels per QR module: at 5 MP, 1 in labels a few feet away get only
-        // about 2, and half as many decode as at 12 MP.
+        // about 2, and half as many decode as at 12 MP. Few phones manage that besides photos.
         val frames = ImageAnalysis.Builder()
             .also(::watchOptics)
             .setResolutionSelector(
                 ResolutionSelector.Builder()
-                    .setAspectRatioStrategy(shape)
+                    .setAspectRatioStrategy(SHAPE)
                     .setResolutionStrategy(
                         ResolutionStrategy(
-                            Size(4000, 3000),
+                            if (photos == null) Size(4000, 3000) else Size(2000, 1500),
                             ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
                         )
                     )
@@ -138,9 +167,9 @@ class LabelCamera(
             .build()
         frames.setAnalyzer(following) { image -> follow(image, frames) }
 
-        useCases = arrayOf(preview, frames)
+        useCases = listOfNotNull(preview, frames, photos).toTypedArray()
         camera = provider.bindToLifecycle(
-            activity, CameraSelector.DEFAULT_BACK_CAMERA, preview, frames
+            activity, CameraSelector.DEFAULT_BACK_CAMERA, *useCases
         ).also {
             val zoom = it.cameraInfo.zoomState.value
             channel.invokeMethod(
@@ -256,10 +285,45 @@ class LabelCamera(
                 wantsAll.getAndSet(result)?.error("snap", "Asked again", null)
                 return
             }
+            "take" -> return take(result)
             "torch" -> control?.enableTorch(call.arguments as Boolean)
             else -> return result.notImplemented()
         }
         result.success(null)
+    }
+
+    /** Takes a photo, as a JPEG. */
+    private fun take(result: MethodChannel.Result) {
+        if (photos == null || camera == null) {
+            return result.error("take", "The camera isn’t ready", null)
+        }
+        // In a file, as only there does CameraX write which way up it is.
+        val file = File.createTempFile("photo", ".jpg", activity.cacheDir)
+        photos.takePicture(
+            ImageCapture.OutputFileOptions.Builder(file).build(), scanning,
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                    val jpeg = try {
+                        file.readBytes()
+                    } catch (e: Exception) {
+                        return fail(e)
+                    } finally {
+                        file.delete()
+                    }
+                    view.post { result.success(jpeg) }
+                }
+
+                override fun onError(e: ImageCaptureException) {
+                    file.delete()
+                    fail(e)
+                }
+
+                private fun fail(e: Exception) {
+                    Log.e("LabelCamera", "photo failed", e)
+                    view.post { result.error("take", e.message ?: e.toString(), null) }
+                }
+            },
+        )
     }
 
     /** For a look-alike, unless the user has chosen what to focus on. */
@@ -342,6 +406,7 @@ class LabelCamera(
     override fun dispose() {
         disposed = true
         channel.setMethodCallHandler(null)
+        held.disable()
         provider?.unbind(*useCases)
         // On its own thread, so nothing is mid-frame when scanning stops.
         following.execute {
@@ -352,6 +417,10 @@ class LabelCamera(
     }
 
     private companion object {
+        /** Shared by all, or marks drawn from one won't line up on the other. */
+        val SHAPE = AspectRatioStrategy(
+            AspectRatio.RATIO_4_3, AspectRatioStrategy.FALLBACK_RULE_AUTO
+        )
         const val SCAN_REST_MS = 150L
         const val SNAP_SIDE = 512.0
         /** Long enough for a full round of looks. */

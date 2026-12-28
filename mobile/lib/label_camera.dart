@@ -99,6 +99,15 @@ class LabelCameraController {
         (throw StateError('The camera isn’t ready'));
   }
 
+  /// Takes a photo of all the camera sees, as a JPEG. Only with [LabelCamera.photos].
+  Future<Uint8List> take() async {
+    final jpeg = await _call
+        ?.call('take')
+        // Generous, as the dark takes longer.
+        .timeout(const Duration(seconds: 15));
+    return jpeg as Uint8List? ?? (throw StateError('The camera isn’t ready'));
+  }
+
   List<Uint8List> _sought = const [];
 
   /// Points out what looks like the thing in [photos]; none to stop.
@@ -132,6 +141,7 @@ class LabelCamera extends StatelessWidget {
     required this.onFrame,
     required this.onError,
     this.onLookError,
+    this.photos = false,
   });
 
   final LabelCameraController controller;
@@ -141,8 +151,12 @@ class LabelCamera extends StatelessWidget {
   /// Look-alikes can't be found; codes still can.
   final void Function(String)? onLookError;
 
+  /// Whether to take photos too, at the cost of reading labels from less far away.
+  final bool photos;
+
   @override
   Widget build(BuildContext context) => labelCameraView(
+    photos: photos,
     onCreated: (call) {
       controller._call = call;
       if (controller._sought.isNotEmpty) controller.seek(controller._sought);

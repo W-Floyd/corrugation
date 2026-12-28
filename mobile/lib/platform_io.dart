@@ -34,11 +34,17 @@ const canSpotLookAlikes = true;
 Future<bool> askForCamera() async =>
     (await Permission.camera.request()).isGranted;
 
+/// Whether it takes photos too.
+final hasPhotoCamera = Platform.isAndroid;
+
 Widget labelCameraView({
   required void Function(CameraCall) onCreated,
   required void Function(String event, Object? arguments) onEvent,
+  bool photos = false,
 }) => AndroidView(
   viewType: 'corrugation/label_camera',
+  creationParams: {'photos': photos},
+  creationParamsCodec: const StandardMessageCodec(),
   hitTestBehavior: PlatformViewHitTestBehavior.transparent,
   onPlatformViewCreated: (id) {
     final channel = MethodChannel('corrugation/label_camera/$id')

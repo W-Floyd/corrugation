@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'api.dart';
+import 'camera_controls.dart';
 import 'finder_overlay.dart';
 import 'inventory.dart';
 import 'label_camera.dart';
@@ -478,7 +479,7 @@ class _FinderPageState extends State<FinderPage>
               ),
             ),
           ),
-        if (_focus case (:final at, :final key)) _FocusRing(key: key, at: at),
+        if (_focus case (:final at, :final key)) FocusRing(key: key, at: at),
         SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(12),
@@ -508,7 +509,7 @@ class _FinderPageState extends State<FinderPage>
                   Flexible(child: _results())
                 else
                   const Spacer(),
-                _zoomReset(),
+                ZoomReset(_camera),
                 _stats(),
                 if (widget.pick == null &&
                     _cameraAllowed == true &&
@@ -580,18 +581,6 @@ class _FinderPageState extends State<FinderPage>
     );
   }
 
-  Widget _zoomReset() => ValueListenableBuilder(
-    valueListenable: _camera.zoom,
-    builder: (context, zoom, _) => (zoom - 1).abs() < 0.05
-        ? const SizedBox.shrink()
-        : ActionChip(
-            avatar: const Icon(Icons.close),
-            label: Text('${zoom.toStringAsFixed(1)}×'),
-            tooltip: 'Reset zoom',
-            onPressed: () => _camera.setZoom(1),
-          ),
-  );
-
   Widget _stats() => ValueListenableBuilder(
     valueListenable: _camera.stats,
     builder: (context, stats, _) => stats == null
@@ -627,7 +616,7 @@ class _FinderPageState extends State<FinderPage>
           icon: const Icon(Icons.close),
           onPressed: _clear,
         ),
-      _torch(),
+      TorchButton(_camera),
     ],
   );
 
@@ -637,19 +626,8 @@ class _FinderPageState extends State<FinderPage>
       leading: const BackButton(),
       title: Text(pick.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(pick.hint),
-      trailing: _torch(),
+      trailing: TorchButton(_camera),
     ),
-  );
-
-  Widget _torch() => ValueListenableBuilder(
-    valueListenable: _camera.torch,
-    builder: (context, on, _) => on == null
-        ? const SizedBox.shrink()
-        : IconButton(
-            tooltip: 'Torch',
-            icon: Icon(on ? Icons.flash_on : Icons.flash_off),
-            onPressed: _camera.toggleTorch,
-          ),
   );
 
   Widget _results() {
@@ -759,37 +737,6 @@ class _FinderPageState extends State<FinderPage>
       },
     );
   }
-}
-
-/// Shows where the camera is focusing, then fades.
-class _FocusRing extends StatelessWidget {
-  const _FocusRing({super.key, required this.at});
-
-  final Offset at;
-
-  static const _size = 72.0;
-
-  @override
-  Widget build(BuildContext context) => Positioned(
-    left: at.dx - _size / 2,
-    top: at.dy - _size / 2,
-    child: IgnorePointer(
-      child: TweenAnimationBuilder(
-        tween: Tween(begin: 1.0, end: 0.0),
-        duration: const Duration(milliseconds: 1200),
-        curve: Curves.easeInQuint,
-        builder: (context, left, child) => Opacity(opacity: left, child: child),
-        child: Container(
-          width: _size,
-          height: _size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(color: Colors.white, width: 2),
-          ),
-        ),
-      ),
-    ),
-  );
 }
 
 /// The items that look most like [photo].
