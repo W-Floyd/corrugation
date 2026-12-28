@@ -354,6 +354,60 @@ void main() {
     });
   }
 
+  for (final (size, want) in [
+    (
+      const Size(400, 900),
+      [
+        [0, 0, 400, 400],
+        [0, 250, 400, 400],
+        [0, 500, 400, 400],
+      ],
+    ),
+    (
+      const Size(800, 600),
+      [
+        [0, 0, 600, 600],
+        [200, 0, 600, 600],
+      ],
+    ),
+    (
+      const Size(600, 600),
+      [
+        [0, 0, 600, 600],
+      ],
+    ),
+  ]) {
+    testWidgets('a button searches for all that shows in $size', (
+      tester,
+    ) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final told = fakeCamera(tester);
+      await start(tester, 4, camera: true);
+      await tap(tester, find.byTooltip('Search by what the camera sees'));
+      expect([
+        for (final t in told)
+          [
+            for (final (i, n)
+                in t
+                    .substring(6, t.length - 1)
+                    .split(', ')
+                    .map(double.parse)
+                    .indexed)
+              (n * (i.isEven ? size.width : size.height)).round(),
+          ],
+      ], want);
+      expect(
+        server.writes,
+        List.filled(want.length, 'POST /api/search/image <photo>'),
+      );
+      // Once, though several found it.
+      await tester.pump();
+      expect(find.widgetWithText(ListTile, 'Iron'), findsOneWidget);
+    });
+  }
+
   testWidgets('says when a search by holding fails', (tester) async {
     fakeCamera(tester);
     server.searchStatus = 500;

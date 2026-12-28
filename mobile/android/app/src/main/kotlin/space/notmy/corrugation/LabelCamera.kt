@@ -279,7 +279,12 @@ class LabelCamera(
             (width * all.width).toInt().coerceIn(1, all.width - x),
             (height * all.height).toInt().coerceIn(1, all.height - y),
         )
-        return ByteArrayOutputStream().also { part.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        // More than any image model looks at only takes longer to send.
+        val scale = minOf(1.0, SNAP_SIDE / minOf(part.width, part.height))
+        val small = if (scale == 1.0) part else Bitmap.createScaledBitmap(
+            part, (part.width * scale).toInt(), (part.height * scale).toInt(), true,
+        )
+        return ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     }
 
     override fun getView(): View = view
@@ -298,6 +303,7 @@ class LabelCamera(
 
     private companion object {
         const val SCAN_REST_MS = 150L
+        const val SNAP_SIDE = 512.0
         /** Long enough for a full round of looks. */
         const val TAP_FOCUS_S = 10L
         /** For a look or two. */

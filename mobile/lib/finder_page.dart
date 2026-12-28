@@ -275,37 +275,66 @@ class _FinderPageState extends State<FinderPage>
 
   /// Snaps what is around the finger, and shows the items that look like it.
   Future<void> _onHold(LongPressStartDetails details) async {
-    if (_cameraAllowed != true || _cameraError != null) return;
-    if (_inventory == null || _snap != null) return;
-    _queryFocus.unfocus();
-    HapticFeedback.mediumImpact();
     final side = _view.shortestSide * 0.45;
     final at = details.localPosition;
-    final part = Rect.fromLTWH(
-      (at.dx - side / 2).clamp(0, _view.width - side),
-      (at.dy - side / 2).clamp(0, _view.height - side),
-      side,
-      side,
-    );
-    setState(() => _snap = part);
+    await _searchBySight([
+      Rect.fromLTWH(
+        (at.dx - side / 2).clamp(0, _view.width - side),
+        (at.dy - side / 2).clamp(0, _view.height - side),
+        side,
+        side,
+      ),
+    ]);
+  }
+
+  /// Snaps all that shows, and shows the items that look like any of it.
+  Future<void> _searchWhole() {
+    // Image models look only at the middle square of a photo, so it takes several to miss nothing.
+    final side = _view.shortestSide;
+    final count = (_view.longestSide / side).ceil();
+    final step = count < 2 ? 0.0 : (_view.longestSide - side) / (count - 1);
+    return _searchBySight([
+      for (var i = 0; i < count; i++)
+        (_view.width > _view.height
+                ? Offset(i * step, 0)
+                : Offset(0, i * step)) &
+            Size.square(side),
+    ]);
+  }
+
+  bool get _canSnap =>
+      _cameraAllowed == true &&
+      _cameraError == null &&
+      _inventory != null &&
+      _snap == null;
+
+  /// Finds what looks like any of [parts] of the view.
+  Future<void> _searchBySight(List<Rect> parts) async {
+    if (!_canSnap) return;
+    _queryFocus.unfocus();
+    HapticFeedback.mediumImpact();
+    setState(() => _snap = parts.reduce((a, b) => a.expandToInclude(b)));
     try {
-      final photo = await _camera.snap(
-        Rect.fromLTWH(
-          part.left / _view.width,
-          part.top / _view.height,
-          part.width / _view.width,
-          part.height / _view.height,
-        ),
-      );
+      final photos = [
+        for (final part in parts)
+          await _camera.snap(
+            Rect.fromLTWH(
+              part.left / _view.width,
+              part.top / _view.height,
+              part.width / _view.width,
+              part.height / _view.height,
+            ),
+          ),
+      ];
       if (!mounted) return;
-      final found = widget.store.api.searchByPhoto(photo)..ignore();
+      final found = _lookingLike(photos)..ignore();
       final open = await showModalBottomSheet<Map<String, String>>(
         context: context,
         showDragHandle: true,
         isScrollControlled: true,
         constraints: BoxConstraints(maxHeight: _view.height * 0.6),
         builder: (_) => _LooksLike(
-          photo: photo,
+          photo: photos[photos.length ~/ 2],
           found: found,
           api: widget.store.api,
           inventory: _inventory!,
@@ -322,6 +351,25 @@ class _FinderPageState extends State<FinderPage>
     } finally {
       if (mounted) setState(() => _snap = null);
     }
+  }
+
+  /// Each record by the photo it looks most like, the best first.
+  Future<SearchResult> _lookingLike(List<Uint8List> photos) async {
+    final results = await Future.wait(
+      photos.map(widget.store.api.searchByPhoto),
+    );
+    final best = <int, Record>{};
+    for (final r in results.expand((result) => result.records)) {
+      final other = best[r.id];
+      if (other == null || (r.photoScore ?? 0) > (other.photoScore ?? 0)) {
+        best[r.id] = r;
+      }
+    }
+    return (
+      records: best.values.toList()
+        ..sort((a, b) => (b.photoScore ?? 0).compareTo(a.photoScore ?? 0)),
+      partial: results.any((result) => result.partial),
+    );
   }
 
   Future<void> _showBox(Record box) async {
@@ -473,6 +521,22 @@ class _FinderPageState extends State<FinderPage>
                   const Spacer(),
                 _zoomReset(),
                 _stats(),
+                if (widget.pick == null &&
+                    _cameraAllowed == true &&
+                    _cameraError == null &&
+                    (_query.text.trim().isEmpty || _targets.isNotEmpty))
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: FloatingActionButton(
+                        heroTag: null,
+                        tooltip: 'Search by what the camera sees',
+                        onPressed: _canSnap ? _searchWhole : null,
+                        child: const Icon(Icons.image_search),
+                      ),
+                    ),
+                  ),
                 if (_targets.isNotEmpty) _status(),
               ],
             ),
