@@ -76,6 +76,7 @@ class _CorrugationAppState extends State<CorrugationApp> {
       settings.server,
       token: token,
       saveToken: (token) => writeToken(settings.server, token),
+      files: uploadFiles(settings.server),
     )..addListener(_onSession);
     _session!.start();
   }

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
@@ -13,6 +14,8 @@ import 'label_camera.dart';
 import 'place.dart';
 import 'session.dart';
 import 'site_page.dart';
+import 'upload_files.dart';
+import 'upload_files_io.dart';
 import 'webcam.dart';
 
 void initPlatform() {}
@@ -108,6 +111,14 @@ Future<void> printPdf(Uint8List pdf, String name, {required Size size}) =>
       dynamicLayout: false,
       onLayout: (_) => pdf,
     );
+
+/// Kept per server too, as records' IDs mean nothing on another. Null if they can't be kept.
+UploadFiles? uploadFiles(Uri server) => UploadFolder(
+  () async => Directory(
+    '${(await getApplicationSupportDirectory()).path}'
+    '/uploads/${Uri.encodeComponent(server.origin)}',
+  ),
+);
 
 /// Has the browser ask before leaving the page, while any [owner] wants it to.
 void warnOnLeaving(Object owner, bool warn) {}

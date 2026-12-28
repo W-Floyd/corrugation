@@ -10,13 +10,16 @@ import 'webcam.dart';
 
 /// A photo not on any record yet.
 class NewPhoto {
-  NewPhoto(this.bytes, this.name, {this.type});
+  NewPhoto(this.bytes, this.name, {this.type, this._uploaded});
 
   final Uint8List bytes;
   final String name;
   final String? type;
 
   int? _uploaded;
+
+  /// Its ID on the server, once there.
+  int? get uploaded => _uploaded;
 
   /// Uploads it, only once however often a failed save is retried.
   Future<int> upload(Api api) async =>

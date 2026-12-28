@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'api.dart';
+import 'upload_files.dart';
 import 'uploads.dart';
 
 enum SessionState { checking, unreachable, signedOut, ready }
@@ -13,6 +14,7 @@ class Session extends ChangeNotifier {
     this._token,
     required this._saveToken,
     http.Client? client,
+    UploadFiles? files,
   }) {
     api = Api(
       server,
@@ -20,6 +22,7 @@ class Session extends ChangeNotifier {
       onUnauthorized: _expire,
       client: client,
     );
+    uploads = Uploads(api, files: files);
   }
 
   /// The server's normal address, which its token is kept under.
@@ -32,7 +35,7 @@ class Session extends ChangeNotifier {
   late final Api api;
 
   /// Kept here to outlast having to sign in again.
-  late final uploads = Uploads(api);
+  late final Uploads uploads;
 
   String? _token;
   String? get token => _token;

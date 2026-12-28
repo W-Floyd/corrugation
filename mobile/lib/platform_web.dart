@@ -9,6 +9,7 @@ import 'label_camera.dart';
 import 'label_camera_web.dart';
 import 'place.dart';
 import 'session.dart';
+import 'upload_files.dart';
 import 'webcam.dart';
 import 'webcam_web.dart';
 
@@ -37,6 +38,9 @@ Widget labelCameraView({
 }) => BrowserLabelCamera(onCreated: onCreated, onEvent: onEvent);
 
 Webcam newWebcam() => BrowserWebcam();
+
+/// The browser warns before they are lost instead.
+UploadFiles? uploadFiles(Uri server) => null;
 
 const hasSiteView = false;
 

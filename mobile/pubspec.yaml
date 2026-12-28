@@ -50,6 +50,7 @@ dependencies:
   printing: ^5.16.0
   pdf: ^3.14.0
   desktop_drop: ^0.8.4
+  path_provider: ^2.1.6
 
 dev_dependencies:
   flutter_test:

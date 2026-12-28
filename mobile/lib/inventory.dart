@@ -97,6 +97,10 @@ class RecordFields {
       parentId = r.parentId,
       unsuggested = r.unsuggested;
 
+  /// The inverse of [toJson].
+  RecordFields.fromJson(Map<String, dynamic> json)
+    : this.of(Record.fromJson({...json, 'ID': 0}));
+
   final String title;
   final String ref;
   final String description;
@@ -119,6 +123,15 @@ class RecordFields {
             ? current.unsuggested
             : unsuggested,
       );
+
+  RecordFields withRef(String ref) => RecordFields(
+    title: title,
+    ref: ref,
+    description: description,
+    quantity: quantity,
+    parentId: parentId,
+    unsuggested: unsuggested,
+  );
 
   /// Blanks as null, which clears them.
   Map<String, Object?> toJson() => {
