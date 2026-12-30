@@ -15,6 +15,17 @@ String recordFacts(Record r) => [
 String pathOf(List<Record> containers) =>
     containers.isEmpty ? 'World' : containers.map((r) => r.name).join(' › ');
 
+/// Tells a record without a photo apart, by the same colour everywhere. The golden angle keeps those of
+/// records made in a row far apart.
+({Color back, Color front}) tileColors(int id, Brightness brightness) {
+  final hue = id * 137.508 % 360;
+  Color at(double lightness) =>
+      HSLColor.fromAHSL(1, hue, 0.45, lightness).toColor();
+  return brightness == Brightness.light
+      ? (back: at(0.82), front: at(0.3))
+      : (back: at(0.24), front: at(0.75));
+}
+
 class RecordCard extends StatelessWidget {
   const RecordCard({
     super.key,
@@ -70,6 +81,7 @@ class RecordCard extends StatelessWidget {
       color: colors.onSurfaceVariant,
     );
     final facts = recordFacts(record);
+    final tile = tileColors(record.id, theme.brightness);
     // Until there is one, a reference number tells more.
     final waiting =
         suggesting && suggested == null && (record.ref ?? '').trim().isEmpty;
@@ -113,14 +125,16 @@ class RecordCard extends StatelessWidget {
                 fit: StackFit.expand,
                 children: [
                   ColoredBox(
-                    color: colors.surfaceContainerHighest,
+                    color: record.photos.isEmpty
+                        ? tile.back
+                        : colors.surfaceContainerHighest,
                     child: record.photos.isEmpty
                         ? Icon(
                             inside > 0
                                 ? Icons.inventory_2_outlined
                                 : Icons.label_outline,
                             size: 40,
-                            color: colors.outline,
+                            color: tile.front,
                           )
                         : Photo(api, record.photos.first),
                   ),
