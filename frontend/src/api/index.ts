@@ -554,7 +554,7 @@ export const api = {
   },
 
   async getArtifactSuggestion(id: number): Promise<{
-    status: "ready" | "pending" | "stale";
+    status: "ready" | "pending" | "stale" | "failed" | "none";
     name?: string;
     description?: string;
     quantity?: number;

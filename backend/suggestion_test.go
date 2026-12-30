@@ -474,7 +474,7 @@ func TestCfgProcessSuggestionJobFailures(t *testing.T) {
 	f.status = 500
 	f.mu.Unlock()
 	j := cfgRunJob(t, art.ID, nil, "", "vision-m")
-	if j.Status != JobStatusFailed || !strings.Contains(j.ErrorMsg, "500") {
+	if j.Status != JobStatusFailed || j.ErrorMsg != "boom (http error 500 from Ollama)" {
 		t.Fatalf("%+v", j)
 	}
 	if s, _ := GetArtifactSuggestion(art.ID, "vision-m"); s != nil {
@@ -618,6 +618,95 @@ func TestCfgSuggestionHandlerStates(t *testing.T) {
 	}
 	if b.Name != "Red Mug" || b.OllamaModel != "vision-m" || b.Quantity == nil || *b.Quantity != 2 {
 		t.Fatalf("%+v", b)
+	}
+}
+
+func TestSuggestionStatusAfterJobs(t *testing.T) {
+	const model = "vision-m"
+	fresh := suggestionPromptHash(ollamaSuggestPrompt)
+	failed := func(retries int, age time.Duration) *SuggestionJob {
+		return &SuggestionJob{Status: JobStatusFailed, RetryCount: retries, ErrorMsg: "boom",
+			Model: Model{UpdatedAt: time.Now().Add(-age)}}
+	}
+	mug := ItemSuggestions{Name: "Mug"}
+	for _, c := range []struct {
+		what              string
+		job               *SuggestionJob
+		promptHash        string // of the stored suggestion; "" for none
+		stored            ItemSuggestions
+		pdf               bool
+		status, err, name string
+		pending           int64 // jobs waiting afterwards
+	}{
+		{what: "retries left", job: failed(4, 0), status: "pending"},
+		{what: "retries used up", job: failed(5, 0), status: "failed", err: "boom"},
+		{what: "just within the rest", job: failed(5, 9*time.Minute), status: "failed", err: "boom"},
+		{what: "after the rest", job: failed(5, 11*time.Minute), status: "pending", pending: 1},
+		{what: "an older one is there", job: failed(5, 0), promptHash: "old", stored: mug, status: "failed", err: "boom", name: "Mug"},
+		{what: "an older one is there, retries left", job: failed(1, 0), promptHash: "old", stored: mug, status: "stale"},
+		{what: "only indexing failed", job: failed(5, 0), promptHash: fresh, stored: mug, status: "ready", name: "Mug"},
+		{what: "nothing to say", job: &SuggestionJob{Status: JobStatusDone}, promptHash: fresh, status: "ready"},
+		{what: "not a photo", pdf: true, status: "none"},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			cfgStartOllama(t)
+			api := newTestAPI(t)
+			cfgDrainSuggestionQueue(t)
+			SetInfinityConfig("", "txt", "img", "", "")
+			rec := cfgMkRecord(t, "r", nil)
+			art := cfgImageArtifact(t, &rec.ID, nil, 4, 4)
+			if c.pdf {
+				db.Model(&art).Updates(map[string]any{"content_type": "application/pdf", "original_filename": "a.pdf"})
+			}
+			if c.promptHash != "" {
+				saveSuggestion(art.ID, model, c.promptHash, c.stored)
+			}
+			if c.job != nil {
+				c.job.ArtifactID, c.job.OllamaModel = art.ID, model
+				if err := db.Create(c.job).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := "/api/artifact/" + strconv.Itoa(int(art.ID)) + "/suggestion"
+			pending := func() (n int64) {
+				db.Model(&SuggestionJob{}).Where("status = ?", JobStatusPending).Count(&n)
+				return
+			}
+			// Asking twice, as clients do on every progress message, changes nothing.
+			for range 2 {
+				var b ArtifactSuggestionBody
+				resp := api.Get(path)
+				json.Unmarshal(resp.Body.Bytes(), &b)
+				if b.Status != c.status || b.Error != c.err || b.Name != c.name || pending() != c.pending {
+					t.Fatalf("%d %+v, %d pending", resp.Code, b, pending())
+				}
+			}
+
+			resp := api.Post(path)
+			if c.pdf {
+				if resp.Code != 422 || pending() != 0 {
+					t.Fatalf("retry: %d, %d pending", resp.Code, pending())
+				}
+				return
+			}
+			if resp.Code != 202 || pending() != 1 {
+				t.Fatalf("retry: %d, %d pending", resp.Code, pending())
+			}
+			var left int64
+			db.Model(&SuggestionJob{}).Where("status = ?", JobStatusFailed).Count(&left)
+			if left != 0 {
+				t.Fatalf("%d failed jobs left", left)
+			}
+		})
+	}
+
+	api := newTestAPI(t)
+	for _, resp := range []*httptest.ResponseRecorder{
+		api.Get("/api/artifact/9999/suggestion"), api.Post("/api/artifact/9999/suggestion"),
+	} {
+		if resp.Code != 404 {
+			t.Fatalf("unknown artifact: %d", resp.Code)
+		}
 	}
 }
 

@@ -69,6 +69,11 @@ func waitForOllama() {
 
 const maxSuggestionRetries = 5
 
+// suggestionFailureRest is how long after its last retry a failed suggestion is
+// left alone, unless asked for with RetryArtifactSuggestion. It ends by itself
+// so that those which failed while Ollama was down needn't be retried one by one.
+const suggestionFailureRest = 10 * time.Minute
+
 type SuggestionJob struct {
 	Model
 	ArtifactID  uint   `gorm:"not null;index:idx_suggestion_job_dedup"`
@@ -150,6 +155,27 @@ func EnqueueSuggestionJob(artifactID uint, ownerID *uint, username, ollamaModel,
 	default:
 		Log.Warnw("suggestion job queue full; job saved to DB for recovery", "jobID", job.ID)
 	}
+}
+
+// latestSuggestionJob returns nil if there has been none.
+func latestSuggestionJob(artifactID uint, ollamaModel string) (*SuggestionJob, error) {
+	var jobs []SuggestionJob
+	err := db.Where("artifact_id = ? AND ollama_model = ?", artifactID, ollamaModel).
+		Order("id DESC").Limit(1).Find(&jobs).Error
+	if err != nil || len(jobs) == 0 {
+		return nil, err
+	}
+	return &jobs[0], nil
+}
+
+// restartSuggestionJob replaces failed jobs with one that has all its retries left.
+func restartSuggestionJob(artifactID uint, ownerID *uint, username, ollamaModel string) error {
+	if err := db.Where("artifact_id = ? AND ollama_model = ? AND status = ?", artifactID, ollamaModel, JobStatusFailed).
+		Delete(&SuggestionJob{}).Error; err != nil {
+		return err
+	}
+	EnqueueSuggestionJob(artifactID, ownerID, username, ollamaModel, "request")
+	return nil
 }
 
 // StartSuggestionWorkers recovers pending DB jobs and starts worker goroutines.
@@ -244,12 +270,12 @@ func processSuggestionJob(jobID uint) {
 		// from the stored suggestion instead of asking Ollama again.
 		ctx := context.WithValue(dbCtx, usernameContextKey, job.Username)
 		s := ItemSuggestions{Name: existing[0].Name, Description: existing[0].Description}
-		status := JobStatusDone
+		status, problem := JobStatusDone, ""
 		if err := ensureSuggestionTextEmbedding(job.ArtifactID, s, ctx); err != nil {
 			Log.Errorw("suggestion embedding rebuild failed", "jobID", job.ID, "artifactID", job.ArtifactID, "error", err)
-			status = JobStatusFailed
+			status, problem = JobStatusFailed, err.Error()
 		}
-		db.Model(&job).Update("status", status)
+		db.Model(&job).Updates(map[string]interface{}{"status": status, "error_msg": problem})
 		broadcastSuggestionProgress(job)
 		return
 	}

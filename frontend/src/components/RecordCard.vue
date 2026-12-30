@@ -638,6 +638,8 @@ async function loadPlaceholderSuggestion(): Promise<void> {
   } else if (s.status === "ready" && s.name) {
     placeholderPending.value = false;
     placeholderSuggestion.value = s as Suggestion;
+  } else {
+    placeholderPending.value = false;
   }
 }
 

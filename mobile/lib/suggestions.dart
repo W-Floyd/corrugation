@@ -19,6 +19,7 @@ class Suggestions extends ChangeNotifier {
   late final StreamSubscription<String> _events;
   final _known = <int, Suggestion?>{};
   final _pending = <int>{};
+  final _failures = <int, String>{};
 
   /// All the photos of the record that each photo asked about is the first of.
   final _sets = <int, List<int>>{};
@@ -57,19 +58,44 @@ class Suggestions extends ChangeNotifier {
   bool pending(Record r) =>
       r.blank && r.photos.isNotEmpty && _pending.contains(r.photos.first);
 
+  /// Why the server gave up on one for a record that says nothing itself.
+  String? failure(Record r) =>
+      r.blank && r.photos.isNotEmpty ? _failures[r.photos.first] : null;
+
+  /// Has the server try again.
+  Future<void> retry(Record r) async {
+    final photo = r.photos.first;
+    _failures.remove(photo);
+    _pending.add(photo);
+    notifyListeners();
+    try {
+      await store.api.retrySuggestion(photo);
+    } catch (e) {
+      if (_disposed) return;
+      _pending.remove(photo);
+      _failures[photo] = '$e';
+      notifyListeners();
+      return;
+    }
+    // It may be done already, its message come and gone.
+    if (!_disposed) await _fetch(photo);
+  }
+
   Future<void> _fetch(int photo) async {
     final fetch = _fetches[photo] = (_fetches[photo] ?? 0) + 1;
     try {
-      final found = await store.api.suggestion(photo);
+      final (:found, :pending, :failed) = await store.api.suggestion(photo);
       if (_disposed || fetch != _fetches[photo]) return;
-      if (found != null) {
-        _known[photo] = found;
-        _pending.remove(photo);
-        // Until a newer one is ready, the old one stays.
-      } else if (!_pending.add(photo)) {
-        return;
-      }
-      notifyListeners();
+      final before = (
+        _known[photo],
+        _pending.contains(photo),
+        _failures[photo],
+      );
+      // Until a newer one is ready, the old one stays.
+      _known[photo] = found ?? _known[photo];
+      pending ? _pending.add(photo) : _pending.remove(photo);
+      failed == null ? _failures.remove(photo) : _failures[photo] = failed;
+      if (before != (_known[photo], pending, failed)) notifyListeners();
     } catch (_) {
       // Only a nicety; the next progress message tries again.
     }

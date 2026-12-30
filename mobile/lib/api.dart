@@ -93,6 +93,10 @@ class Suggestion {
   final int? quantity;
 }
 
+/// Where the server is at with a [Suggestion]. None is [found] while it is [pending], or if there is
+/// nothing to suggest from. If it [failed], an older one may still be found.
+typedef SuggestionStatus = ({Suggestion? found, bool pending, String? failed});
+
 /// One of [sheets]. The warnings are of what may not print or scan well on any.
 typedef LabelPreview = ({
   LabelDrawing drawing,
@@ -378,11 +382,23 @@ class Api {
           )
           as int;
 
-  /// Null while the server is still working on it, which `suggestion_progress` follows.
-  Future<Suggestion?> suggestion(int photo) async {
+  /// A `suggestion_progress` message follows while it is pending.
+  Future<SuggestionStatus> suggestion(int photo) async {
     final body = _object(await _get('/api/artifact/$photo/suggestion'));
-    return body['status'] == 'ready' ? Suggestion.fromJson(body) : null;
+    final status = body['status'];
+    final failed = status == 'failed';
+    return (
+      found: status == 'ready' || (failed && body['name'] != null)
+          ? Suggestion.fromJson(body)
+          : null,
+      pending: status == 'pending' || status == 'stale',
+      failed: failed ? body['error'] as String? ?? 'Unknown error' : null,
+    );
   }
+
+  /// Has the server try again after it failed.
+  Future<void> retrySuggestion(int photo) =>
+      _send('POST', '/api/artifact/$photo/suggestion');
 
   /// For a photo not uploaded yet.
   Future<Suggestion> suggest(

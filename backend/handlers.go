@@ -85,6 +85,7 @@ func RegisterHandlers(api huma.API) {
 	huma.Register(api, PullOllamaModelOperation, PullOllamaModel)
 	huma.Register(api, SuggestFromImageOperation, SuggestFromImage)
 	huma.Register(api, GetArtifactSuggestionOperation, GetArtifactSuggestionHandler)
+	huma.Register(api, RetryArtifactSuggestionOperation, RetryArtifactSuggestion)
 	huma.Register(api, ListSuggestionJobsOperation, ListSuggestionJobs)
 	huma.Register(api, DeletePendingSuggestionJobsOperation, DeletePendingSuggestionJobs)
 	huma.Register(api, DeleteSuggestionJobOperation, DeleteSuggestionJob)

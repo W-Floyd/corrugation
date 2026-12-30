@@ -84,6 +84,9 @@ class _EditPageState extends State<EditPage> {
   String? _suggestError;
   Suggestion? _suggestion;
 
+  /// The saved photo the server gave up on, until told to try again.
+  int? _gaveUp;
+
   /// The saved photo whose suggestion the server is still working on.
   int? _awaited;
   late final StreamSubscription<String> _events;
@@ -220,7 +223,15 @@ class _EditPageState extends State<EditPage> {
     try {
       final Suggestion? found;
       if (saved != null) {
-        found = await _api.suggestion(saved);
+        if (_gaveUp == saved) await _api.retrySuggestion(saved);
+        _gaveUp = null;
+        final status = await _api.suggestion(saved);
+        if (status.failed case final why?) {
+          _gaveUp = saved;
+          throw why;
+        }
+        found = status.found;
+        if (!status.pending) _awaited = null;
       } else {
         final photo = _added.first;
         found = await _api.suggest(photo.bytes, photo.name, type: photo.type);

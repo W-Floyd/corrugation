@@ -465,6 +465,68 @@ void main() {
     expect(find.text('Generating…'), findsNothing);
   });
 
+  testWidgets('says why the AI failed, and has it try again', (tester) async {
+    tester.view.physicalSize = const Size(700, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await open(
+      tester,
+      before: () => server
+        ..suggestion = {'status': 'failed', 'error': 'Out of memory'}
+        ..records.add({
+          'ID': 5,
+          'Artifacts': [
+            {'ID': 7},
+          ],
+        }),
+    );
+    expect(find.text('Generating…'), findsNothing);
+    expect(find.text('AI failed'), findsOneWidget);
+    await details(tester, '#5');
+    expect(find.text('The AI failed: Out of memory'), findsOneWidget);
+
+    server.failing.add('POST /api/artifact/7/suggestion');
+    await tap(tester, find.text('Retry'));
+    expect(find.text('The AI failed: Broken'), findsOneWidget);
+
+    server
+      ..failing.clear()
+      ..writes.clear()
+      ..suggestion = {'status': 'pending'};
+    await tap(tester, find.text('Retry'));
+    expect(server.writes, ['POST /api/artifact/7/suggestion']);
+    expect(find.text('The AI is looking at it…'), findsOneWidget);
+    expect(find.textContaining('AI failed'), findsNothing);
+
+    server
+      ..suggestion = {'status': 'ready', 'name': 'Sink'}
+      ..socket.incoming.add('suggestion_progress:3:artifact:7');
+    await tester.pumpAndSettle();
+    expect(find.text('AI suggests: Sink'), findsOneWidget);
+    expect(find.text('The AI is looking at it…'), findsNothing);
+  });
+
+  testWidgets('asking again while editing has a failed one retried', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      before: () => server.records.last['Artifacts'] = [
+        {'ID': 7},
+      ],
+    );
+    server.suggestion = {'status': 'failed', 'error': 'Out of memory'};
+    await details(tester, 'Kitchen');
+    await tap(tester, find.text('Edit'));
+    await tap(tester, find.text('Suggest with AI'));
+    expect(find.text('No suggestion: Out of memory'), findsOneWidget);
+    expect(server.writes, isEmpty);
+    server.suggestion = {'status': 'pending'};
+    await tap(tester, find.text('Suggest with AI'));
+    expect(server.writes, ['POST /api/artifact/7/suggestion']);
+    expect(find.textContaining('Looking at the photo'), findsOneWidget);
+  });
+
   testWidgets('moves, and undoes it', (tester) async {
     await open(tester, link: {'r': '1'});
     await details(tester, 'Tool box');

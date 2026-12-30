@@ -24,6 +24,7 @@ class RecordCard extends StatelessWidget {
     this.path,
     this.suggested,
     this.suggesting = false,
+    this.failed = false,
     this.selected = false,
     this.target = false,
     this.uploading = false,
@@ -55,6 +56,9 @@ class RecordCard extends StatelessWidget {
 
   /// The AI is still working on [suggested], or on what is to replace it.
   final bool suggesting;
+
+  /// The AI couldn't make one.
+  final bool failed;
   final VoidCallback onTap;
   final VoidCallback onDetails;
 
@@ -160,6 +164,13 @@ class RecordCard extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: muted,
+                      ),
+                    if (failed)
+                      Text(
+                        'AI failed',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: muted?.copyWith(color: colors.error),
                       ),
                     if (facts.isNotEmpty)
                       Text(

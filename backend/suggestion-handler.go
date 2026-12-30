@@ -2,10 +2,12 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"gorm.io/gorm"
 )
 
 // --- GET /api/artifact/{id}/suggestion ---
@@ -18,59 +20,142 @@ var GetArtifactSuggestionOperation = huma.Operation{
 }
 
 type ArtifactSuggestionBody struct {
-	Status      string `json:"status"` // "ready" or "pending"
+	// "ready", "pending", "stale" (being replaced), "failed" or "none" (not a photo)
+	Status      string `json:"status"`
+	Error       string `json:"error,omitempty"`
 	Name        string `json:"name,omitempty"`
 	Description string `json:"description,omitempty"`
 	Quantity    *uint  `json:"quantity,omitempty"`
 	OllamaModel string `json:"ollamaModel,omitempty"`
 }
 
+type artifactSuggestionOutput struct{ Body ArtifactSuggestionBody }
+
 func GetArtifactSuggestionHandler(ctx context.Context, input *struct {
 	ID uint `path:"id"`
-}) (output *struct{ Body ArtifactSuggestionBody }, err error) {
+}) (*artifactSuggestionOutput, error) {
 	username, user, userID, _ := UserFromContext(ctx)
 	_, ollamaModel, currentPrompt, _, _ := effectiveOllamaConfig(user)
 	textModel, _, _, _ := effectiveInfinityConfig(user)
-	currentPromptHash := suggestionPromptHash(currentPrompt)
+
+	image, err := suggestibleArtifact(input.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !image {
+		// Its jobs do nothing, so asking for one would go on for ever.
+		return &artifactSuggestionOutput{Body: ArtifactSuggestionBody{Status: "none"}}, nil
+	}
 
 	s, err := GetArtifactSuggestion(input.ID, ollamaModel)
 	if err != nil {
-		return
+		return nil, err
 	}
-	if s == nil {
-		// Not cached — enqueue lazily and signal pending.
-		EnqueueSuggestionJob(input.ID, userID, username, ollamaModel, "request")
-		output = &struct{ Body ArtifactSuggestionBody }{Body: ArtifactSuggestionBody{Status: "pending"}}
-		return
+	var body ArtifactSuggestionBody
+	current, embedded := false, true
+	if s != nil {
+		_, _, setHash, photosErr := suggestionPhotos(input.ID)
+		if photosErr != nil {
+			return nil, photosErr
+		}
+		current = s.PromptHash == suggestionPromptHash(currentPrompt) && s.PhotoSetHash == setHash
+		body = ArtifactSuggestionBody{
+			Name:        s.Name,
+			Description: s.Description,
+			Quantity:    s.Quantity,
+			OllamaModel: s.OllamaModel,
+		}
+		// An empty suggestion has nothing to embed.
+		if s.Name != "" || s.Description != "" {
+			var n int64
+			if err = db.Model(&Embedding{}).
+				Where("artifact_id = ? AND embed_model = ?", input.ID, textModel).
+				Count(&n).Error; err != nil {
+				return nil, err
+			}
+			embedded = n > 0
+		}
+	}
+	if current && embedded {
+		body.Status = "ready"
+		return &artifactSuggestionOutput{Body: body}, nil
 	}
 
-	// Check staleness: prompt or the record's photos changed, or text embedding missing.
-	_, _, setHash, err := suggestionPhotos(input.ID)
+	job, err := latestSuggestionJob(input.ID, ollamaModel)
 	if err != nil {
-		return
+		return nil, err
 	}
-	stale := s.PromptHash != currentPromptHash || s.PhotoSetHash != setHash
-	if !stale {
-		var embCount int64
-		db.Model(&Embedding{}).
-			Where("artifact_id = ? AND embed_model = ?", input.ID, textModel).
-			Count(&embCount)
-		stale = embCount == 0
-	}
-	if stale {
+	if job != nil && job.Status == JobStatusFailed {
+		if job.RetryCount >= maxSuggestionRetries && time.Since(job.UpdatedAt) < suggestionFailureRest {
+			if current {
+				// Only indexing it for search failed.
+				body.Status = "ready"
+			} else {
+				body.Status, body.Error = "failed", job.ErrorMsg
+			}
+			return &artifactSuggestionOutput{Body: body}, nil
+		}
+		// Otherwise retryFailedSuggestionJobs gets to it.
+		if job.RetryCount >= maxSuggestionRetries {
+			err = restartSuggestionJob(input.ID, userID, username, ollamaModel)
+		}
+	} else {
 		EnqueueSuggestionJob(input.ID, userID, username, ollamaModel, "request")
-		output = &struct{ Body ArtifactSuggestionBody }{Body: ArtifactSuggestionBody{Status: "stale"}}
-		return
 	}
+	if err != nil {
+		return nil, err
+	}
+	status := "stale"
+	if s == nil {
+		status = "pending"
+	}
+	return &artifactSuggestionOutput{Body: ArtifactSuggestionBody{Status: status}}, nil
+}
 
-	output = &struct{ Body ArtifactSuggestionBody }{Body: ArtifactSuggestionBody{
-		Status:      "ready",
-		Name:        s.Name,
-		Description: s.Description,
-		Quantity:    s.Quantity,
-		OllamaModel: s.OllamaModel,
-	}}
-	return
+// --- POST /api/artifact/{id}/suggestion ---
+
+var RetryArtifactSuggestionOperation = huma.Operation{
+	Method:        http.MethodPost,
+	Path:          "/api/artifact/{id}/suggestion",
+	DefaultStatus: http.StatusAccepted,
+	OperationID:   "retry-artifact-suggestion",
+	Summary:       "Ask again for a suggestion that failed",
+}
+
+func RetryArtifactSuggestion(ctx context.Context, input *struct {
+	ID uint `path:"id"`
+}) (*struct{}, error) {
+	username, user, userID, err := UserFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	image, err := suggestibleArtifact(input.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !image {
+		return nil, huma.Error422UnprocessableEntity("not a photo")
+	}
+	_, ollamaModel, _, _, _ := effectiveOllamaConfig(user)
+	return nil, restartSuggestionJob(input.ID, userID, username, ollamaModel)
+}
+
+// suggestibleArtifact tells whether the artifact is a photo, the only kind suggestions are made from.
+func suggestibleArtifact(id uint) (bool, error) {
+	var a Artifact
+	err := db.Select("id", "content_type", "original_filename").First(&a, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, huma.Error404NotFound("artifact not found")
+	}
+	if err != nil {
+		return false, err
+	}
+	iface, err := a.GetInterface()
+	if err != nil {
+		return false, nil
+	}
+	_, ok := iface.(*Image)
+	return ok, nil
 }
 
 // --- Suggestion jobs ---

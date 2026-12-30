@@ -6,6 +6,7 @@ import 'inventory.dart';
 import 'new_photo.dart';
 import 'photo.dart';
 import 'place.dart';
+import 'pulse.dart';
 import 'record_card.dart';
 import 'trials.dart';
 
@@ -32,6 +33,8 @@ Future<Query?> showRecordDetails(
   required Api api,
   Suggestion? Function()? suggestion,
   bool Function()? suggesting,
+  String? Function()? suggestFailure,
+  VoidCallback? onRetrySuggestion,
   required void Function(RecordAction) onAction,
   String Function(Record)? nameOf,
   String? here,
@@ -44,6 +47,8 @@ Future<Query?> showRecordDetails(
       api: api,
       suggestion: suggestion?.call(),
       suggesting: suggesting?.call() ?? false,
+      suggestFailure: suggestFailure?.call(),
+      onRetrySuggestion: onRetrySuggestion,
       nameOf: nameOf,
       here: here,
       onAction: (action) {
@@ -214,6 +219,8 @@ class RecordDetails extends StatelessWidget {
     required this.api,
     required this.suggestion,
     this.suggesting = false,
+    this.suggestFailure,
+    this.onRetrySuggestion,
     required this.onAction,
     required this.onOpen,
     this.nameOf,
@@ -229,8 +236,12 @@ class RecordDetails extends StatelessWidget {
   final Api api;
   final Suggestion? suggestion;
 
-  /// The AI is working on a newer one.
+  /// The AI is working on one, or on a newer one.
   final bool suggesting;
+
+  /// Why it couldn't make one.
+  final String? suggestFailure;
+  final VoidCallback? onRetrySuggestion;
   final void Function(RecordAction) onAction;
 
   /// A record's display name, so a blank child can show the AI's suggested
@@ -310,6 +321,34 @@ class RecordDetails extends StatelessWidget {
               child: Text(
                 'AI suggests: ${[suggestion.title, suggestion.description].where((s) => s.isNotEmpty).join('. ')}${suggesting ? ' (generating again…)' : ''}',
                 style: suggested,
+              ),
+            )
+          else if (suggesting)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Pulse(
+                child: Text('The AI is looking at it…', style: suggested),
+              ),
+            ),
+          if (suggestFailure case final why?)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'The AI failed: $why',
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: theme.colorScheme.error),
+                    ),
+                  ),
+                  if (onRetrySuggestion != null)
+                    TextButton(
+                      onPressed: onRetrySuggestion,
+                      child: const Text('Retry'),
+                    ),
+                ],
               ),
             ),
           if ((record.description ?? '').trim().isNotEmpty)

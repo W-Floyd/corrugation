@@ -6,9 +6,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
-	"strconv"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -144,10 +145,14 @@ func generateItemSuggestions(address, model, prompt string, numCtx int, images .
 		return ItemSuggestions{}, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return ItemSuggestions{}, errors.Join(
-			errors.New(string(respBody)),
-			errors.New("http error "+strconv.Itoa(resp.StatusCode)+" from Ollama"),
-		)
+		problem := strings.TrimSpace(string(respBody))
+		var reply struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(respBody, &reply) == nil && reply.Error != "" {
+			problem = reply.Error
+		}
+		return ItemSuggestions{}, fmt.Errorf("%s (http error %d from Ollama)", problem, resp.StatusCode)
 	}
 
 	var ollamaResp ollamaGenerateResponse

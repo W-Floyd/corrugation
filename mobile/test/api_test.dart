@@ -205,14 +205,22 @@ void main() {
     });
   }
 
-  const suggestions = <(String, String?)>[
-    ('{"status":"ready","name":" Drill ","quantity":2}', 'Drill'),
-    ('{"status":"pending"}', null),
-    ('{"status":"stale","name":"Old"}', null),
+  const suggestions = <(String, String?, bool, String?)>[
+    ('{"status":"ready","name":" Drill ","quantity":2}', 'Drill', false, null),
+    ('{"status":"pending"}', null, true, null),
+    ('{"status":"stale","name":"Old"}', null, true, null),
+    ('{"status":"failed","error":"Boom"}', null, false, 'Boom'),
+    ('{"status":"failed","error":"Boom","name":"Old"}', 'Old', false, 'Boom'),
+    ('{"status":"failed"}', null, false, 'Unknown error'),
+    ('{"status":"none"}', null, false, null),
   ];
-  for (final (body, want) in suggestions) {
+  for (final (body, title, pending, failed) in suggestions) {
     test('suggestion $body', () async {
-      expect((await api(200, body).suggestion(1))?.title, want);
+      final got = await api(200, body).suggestion(1);
+      expect(
+        (got.found?.title, got.pending, got.failed),
+        (title, pending, failed),
+      );
     });
   }
 
