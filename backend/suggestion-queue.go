@@ -253,10 +253,10 @@ func broadcastSuggestionProgress(job SuggestionJob) {
 func finishSuggestionJob(ctx context.Context, job SuggestionJob, failed bool) {
 	broadcastSuggestionProgress(job)
 	// Until it is given up on, containers wait for it.
-	if failed && job.RetryCount < maxSuggestionRetries {
+	if job.ArtifactID == 0 || failed && job.RetryCount < maxSuggestionRetries {
 		return
 	}
-	if err := nameContainersOf(ctx, job); err != nil {
+	if err := nameContainersOf(ctx, job.ArtifactID); err != nil {
 		Log.Errorw("naming containers failed", "jobID", job.ID, "error", err)
 	}
 }

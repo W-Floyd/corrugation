@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,7 +14,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// ContentsName is the AI's name for a record, made from what is directly in it.
+// ContentsName is the AI's name for a record, made from what is in it.
 type ContentsName struct {
 	Model
 	RecordID    uint   `gorm:"not null;uniqueIndex:idx_contents_name"`
@@ -63,113 +64,122 @@ func (n contentsNamer) hash(contents string) string {
 
 func isBlank(s *string) bool { return s == nil || strings.TrimSpace(*s) == "" }
 
-// takesContentsName tells whether the AI's name stands in for one the record lacks.
-func takesContentsName(r Record) bool {
-	return isBlank(r.Title) && !r.ExcludeFromSuggestionSearch
-}
-
 type contents struct {
 	// One thing per line.
 	list string
 	// The name of everything there is, if the same. The AI would only embellish it.
 	only string
-	// The AI's names for some of it are still on their way.
+	// The AI's names for some photos in it are still on their way.
 	waiting bool
 }
 
-// contents is of what is directly in the record. Untitled things go by the AI's name for them,
-// which this queues if need be.
-func (n contentsNamer) contents(recordID uint, depth int) (c contents, err error) {
-	if depth > maxSearchDepth {
-		return
-	}
-	var children []Record
-	if err = db.Where("parent_id = ?", recordID).Order("id").Find(&children).Error; err != nil {
-		return
-	}
+// contents is of everything in the record at any depth, nearest first. An untitled box is left out in
+// favour of what is in it: the AI's name for it would only blur that.
+func (n contentsNamer) contents(recordID uint) (c contents, err error) {
 	var lines []string
 	count := map[string]int{}
-	for _, child := range children {
-		name, childWaiting, nameErr := n.childName(child, depth)
-		if nameErr != nil {
-			return c, nameErr
+	seen := map[uint]bool{recordID: true}
+	for parents := []uint{recordID}; len(parents) > 0; {
+		var level []Record
+		if err = db.Where("parent_id IN ?", parents).Order("id").Find(&level).Error; err != nil {
+			return
 		}
-		c.waiting = c.waiting || childWaiting
-		// Runs of spaces and line breaks would pass for more things.
-		name = strings.Join(strings.Fields(name), " ")
-		if runes := []rune(name); len(runes) > maxContentsLine {
-			name = string(runes[:maxContentsLine])
+		level = slices.DeleteFunc(level, func(r Record) bool { return seen[r.ID] })
+		parents = nil
+		for _, r := range level {
+			seen[r.ID] = true
+			parents = append(parents, r.ID)
 		}
-		if name == "" {
-			continue
+		var full []uint
+		if err = db.Model(&Record{}).Distinct("parent_id").Where("parent_id IN ?", parents).Pluck("parent_id", &full).Error; err != nil {
+			return
 		}
-		if count[name]++; count[name] == 1 {
-			lines = append(lines, name)
+		photoNames, waiting, photoErr := n.photoNames(parents)
+		if photoErr != nil {
+			return c, photoErr
+		}
+		for _, r := range level {
+			var name string
+			switch {
+			case !isBlank(r.Title):
+				name = *r.Title
+			case slices.Contains(full, r.ID):
+			case !isBlank(r.Description):
+				name = *r.Description
+			case !r.ExcludeFromSuggestionSearch:
+				name = photoNames[r.ID]
+				c.waiting = c.waiting || waiting[r.ID]
+			}
+			// Runs of spaces and line breaks would pass for more things.
+			name = strings.Join(strings.Fields(name), " ")
+			if runes := []rune(name); len(runes) > maxContentsLine {
+				name = string(runes[:maxContentsLine])
+			}
+			if name == "" {
+				continue
+			}
+			if count[name]++; count[name] == 1 {
+				lines = append(lines, name)
+			}
 		}
 	}
 	if len(lines) == 1 {
 		c.only = lines[0]
 	}
-	var b strings.Builder
-	left := n.maxRunes
-	for _, name := range lines {
-		line := "- " + name
+	size := 0
+	for i, name := range lines {
+		lines[i] = "- " + name
 		if count[name] > 1 {
-			line += fmt.Sprintf(" (x%d)", count[name])
+			lines[i] += fmt.Sprintf(" (x%d)", count[name])
 		}
-		if left -= len([]rune(line)) + 1; left < 0 {
-			break
+		size += len([]rune(lines[i])) + 1
+	}
+	// What doesn't fit is left out evenly, so that no box in it goes unheard.
+	var b strings.Builder
+	used := 0
+	for i, line := range lines {
+		length := len([]rune(line)) + 1
+		if size > n.maxRunes && used+length > n.maxRunes*(i+1)/len(lines) {
+			continue
 		}
+		used += length
 		b.WriteString(line + "\n")
 	}
 	c.list = strings.TrimSuffix(b.String(), "\n")
 	return c, nil
 }
 
-// childName is "" if there is nothing to go by. A bare reference number says nothing.
-func (n contentsNamer) childName(r Record, depth int) (name string, waiting bool, err error) {
-	if !isBlank(r.Title) {
-		return *r.Title, false, nil
+// photoNames has the AI's names from the records' photos, and which are being made.
+func (n contentsNamer) photoNames(recordIDs []uint) (names map[uint]string, waiting map[uint]bool, err error) {
+	names, waiting = map[uint]string{}, map[uint]bool{}
+	var found []struct {
+		RecordID uint
+		Name     string
 	}
-	if takesContentsName(r) {
-		s, stateErr := n.state(r.ID, depth+1)
-		if stateErr != nil {
-			return "", false, stateErr
-		}
-		waiting = s.Status == "pending" || s.Status == "stale"
-		if s.Name != "" || waiting {
-			return s.Name, waiting, nil
-		}
-	}
-	if !isBlank(r.Description) {
-		return *r.Description, false, nil
-	}
-	if r.ExcludeFromSuggestionSearch {
-		return "", false, nil
-	}
-	photos := db.Model(&Artifact{}).Select("id").Where("record_id = ?", r.ID)
-	var jobs int64
-	if err = db.Model(&SuggestionJob{}).
-		Where("artifact_id IN (?) AND ollama_model = ? AND status IN ?", photos, n.model, []string{JobStatusPending, JobStatusProcessing}).
-		Count(&jobs).Error; err != nil {
+	if err = db.Model(&ArtifactSuggestion{}).Select("artifacts.record_id, artifact_suggestions.name").
+		Joins("JOIN artifacts ON artifacts.id = artifact_suggestions.artifact_id AND artifacts.deleted_at IS NULL").
+		Where("artifacts.record_id IN ? AND ollama_model = ? AND name != ''", recordIDs, n.model).
+		Order("artifacts.id DESC").Scan(&found).Error; err != nil {
 		return
 	}
-	var found []ArtifactSuggestion
-	if err = db.Select("name").Where("artifact_id IN (?) AND ollama_model = ? AND name != ''", photos, n.model).
-		Order("artifact_id").Limit(1).Find(&found).Error; err != nil {
-		return
+	for _, f := range found {
+		names[f.RecordID] = f.Name
 	}
-	if len(found) > 0 {
-		name = found[0].Name
+	var busy []uint
+	err = db.Model(&Artifact{}).Where("record_id IN ?", recordIDs).
+		Where("id IN (?)", db.Model(&SuggestionJob{}).Select("artifact_id").
+			Where("ollama_model = ? AND status IN ?", n.model, []string{JobStatusPending, JobStatusProcessing})).
+		Pluck("record_id", &busy).Error
+	for _, id := range busy {
+		waiting[id] = true
 	}
-	return name, jobs > 0, nil
+	return
 }
 
 // state is how the record's name is coming along, having queued it if it is missing or out of date
-// and nothing it is made from is still on its way. That leaves the innermost to go first;
-// nameContainersOf goes on from there.
-func (n contentsNamer) state(recordID uint, depth int) (body ArtifactSuggestionBody, err error) {
-	c, err := n.contents(recordID, depth)
+// and the AI is done with the photos in it. nameContainersOf goes on from there.
+func (n contentsNamer) state(recordID uint) (body ArtifactSuggestionBody, err error) {
+	c, err := n.contents(recordID)
 	if err != nil {
 		return
 	}
@@ -223,9 +233,9 @@ func (n contentsNamer) state(recordID uint, depth int) (body ArtifactSuggestionB
 	return
 }
 
-// make has the AI name the record, unless it has a current name or has to wait for one inside it.
+// make has the AI name the record, unless it has a current name or has to wait for photos in it.
 func (n contentsNamer) make(recordID uint, address string, numCtx int) error {
-	c, err := n.contents(recordID, 0)
+	c, err := n.contents(recordID)
 	if err != nil || c.waiting || c.only != "" || c.list == "" {
 		return err
 	}
@@ -257,43 +267,40 @@ func (n contentsNamer) make(recordID uint, address string, numCtx int) error {
 	return db.Save(&stored).Error
 }
 
-// nameContainersOf has the containers of what a job was about named anew if that changed what they hold.
-func nameContainersOf(ctx context.Context, job SuggestionJob) error {
+// nameContainersOf has the untitled containers of a photo's record named anew once the AI is done with it.
+func nameContainersOf(ctx context.Context, artifactID uint) error {
 	n, err := newContentsNamer(ctx)
 	if err != nil {
 		return err
 	}
-	id := job.RecordID
-	if id == 0 {
-		var ids []uint
-		if err = db.Model(&Artifact{}).Where("id = ? AND record_id IS NOT NULL", job.ArtifactID).Pluck("record_id", &ids).Error; err != nil || len(ids) == 0 {
-			return err
-		}
-		id = ids[0]
+	var records []Record
+	if err = db.Where("id = (SELECT record_id FROM artifacts WHERE id = ?)", artifactID).Find(&records).Error; err != nil {
+		return err
+	}
+	// Otherwise the photo isn't what it goes by.
+	if len(records) == 0 || !isBlank(records[0].Title) || !isBlank(records[0].Description) {
+		return nil
 	}
 	for range maxSearchDepth {
-		var found []Record
-		if err = db.Where("id = ?", id).Limit(1).Find(&found).Error; err != nil {
-			return err
-		}
-		// Only through an AI's name does what is inside matter further out.
-		if len(found) == 0 || !takesContentsName(found[0]) || found[0].ParentID == nil {
+		if len(records) == 0 || records[0].ParentID == nil {
 			return nil
 		}
-		id = *found[0].ParentID
-		var parent []Record
-		if err = db.Where("id = ?", id).Limit(1).Find(&parent).Error; err != nil {
+		parent := *records[0].ParentID
+		records = nil
+		if err = db.Where("id = ?", parent).Find(&records).Error; err != nil {
 			return err
 		}
-		if len(parent) == 0 || !takesContentsName(parent[0]) {
-			return nil
+		if len(records) == 0 || !isBlank(records[0].Title) || records[0].ExcludeFromSuggestionSearch {
+			continue
 		}
-		s, stateErr := n.state(id, 0)
-		if stateErr != nil || s.Status == "pending" || s.Status == "stale" {
+		s, stateErr := n.state(parent)
+		if stateErr != nil {
 			return stateErr
 		}
-		// Clients may have been told it was waiting.
-		broadcastSuggestionProgress(SuggestionJob{RecordID: id, Username: n.username})
+		if s.Status != "pending" && s.Status != "stale" {
+			// Clients may have been told it was waiting.
+			broadcastSuggestionProgress(SuggestionJob{RecordID: parent, Username: n.username})
+		}
 	}
 	return nil
 }
@@ -317,7 +324,7 @@ func GetContentsName(ctx context.Context, input *struct {
 	if err = checkParentExists(input.ID, n.ownerID); err != nil {
 		return nil, err
 	}
-	body, err := n.state(input.ID, 0)
+	body, err := n.state(input.ID)
 	return &artifactSuggestionOutput{Body: body}, err
 }
 
@@ -342,7 +349,7 @@ func RetryContentsName(ctx context.Context, input *struct {
 	if err = deleteFailedJobsLike(SuggestionJob{RecordID: input.ID, OllamaModel: n.model}); err != nil {
 		return nil, err
 	}
-	_, err = n.state(input.ID, 0)
+	_, err = n.state(input.ID)
 	return nil, err
 }
 
@@ -387,7 +394,7 @@ func missingContentsNames(dry bool) (missing int64, err error) {
 		}
 		n.dry = dry
 		for _, id := range ids {
-			s, stateErr := n.state(id, 0)
+			s, stateErr := n.state(id)
 			if stateErr != nil {
 				return 0, stateErr
 			}

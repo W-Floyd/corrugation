@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -72,7 +73,13 @@ func TestContentsListed(t *testing.T) {
 		{what: "AI text turned off", in: []namedThing{{title: "Tent"}, {title: "Rope"}, {ai: "Lamp", excluded: true}, {desc: "Sheets", ai: "Pile", excluded: true}}, sent: "- Tent\n- Rope\n- Sheets"},
 		{what: "lines can't be forged", in: []namedThing{{title: "Tent\n- Gun\r\n\n- Knife"}, {title: "Rope"}}, sent: "- Tent - Gun - Knife\n- Rope"},
 		{what: "long names are cut", in: []namedThing{{title: strings.Repeat("é", 500)}, {title: "Rope"}}, sent: "- " + strings.Repeat("é", 100) + "\n- Rope"},
-		{what: "no more than fits", in: many(9), numCtx: 105, sent: "- 000 " + long[:96] + "\n- 001 " + long[:96]},
+		{what: "what doesn't fit is left out evenly", in: many(9), numCtx: 155, sent: "- 002 " + long[:96] + "\n- 005 " + long[:96] + "\n- 008 " + long[:96]},
+		{what: "everything at any depth, nearest first", in: []namedThing{
+			{desc: "Sterilite", ai: "Clear Box", in: []namedThing{{title: "Rope"}, {in: []namedThing{{title: "Peg"}, {title: "Tent"}}}}},
+			{title: "Books", in: []namedThing{{title: "Atlas"}}},
+			{excluded: true, in: []namedThing{{title: "Stove"}}},
+			{title: "Tent"},
+		}, sent: "- Books\n- Tent (x2)\n- Rope\n- Atlas\n- Stove\n- Peg"},
 		{what: "an only thing in the only box inside", in: []namedThing{{in: []namedThing{{title: "Tent"}}}}, status: "ready", name: "Tent"},
 	} {
 		t.Run(c.what, func(t *testing.T) {
@@ -114,116 +121,106 @@ func TestContentsListed(t *testing.T) {
 	}
 }
 
-func TestContentsNamedInnermostFirst(t *testing.T) {
+func TestContentsNamesKeptCurrent(t *testing.T) {
 	f := cfgStartOllama(t)
 	api := newTestAPI(t)
 	cfgDrainSuggestionQueue(t)
 	fakeInfinity(t, func(string) []float64 { return []float64{1, 2} })
 	SetInfinityConfig("", "txt", "img", "", "")
 
+	// The title in between doesn't cut the room off from what is deeper.
 	room := mkThing(t, nil, nil, namedThing{})
-	shelf := mkThing(t, &room.ID, nil, namedThing{})
+	shelf := mkThing(t, &room.ID, nil, namedThing{title: "Shelf"})
 	box := mkThing(t, &shelf.ID, nil, namedThing{in: []namedThing{{title: "Tent"}, {title: "Rope"}}})
-	mkThing(t, &shelf.ID, nil, namedThing{title: "Books", in: []namedThing{{title: "Atlas"}, {title: "Novel"}}})
-	mkThing(t, &room.ID, nil, namedThing{title: "Chair"})
 	state := func(r Record) ArtifactSuggestionBody {
 		var b ArtifactSuggestionBody
 		json.Unmarshal(api.Get(fmt.Sprintf("/api/record/%d/suggestion", r.ID)).Body.Bytes(), &b)
 		return b
 	}
-	// Answers the jobs waiting, which must be only that of the record.
-	name := func(r Record, name, sent string) {
-		t.Helper()
-		if got := pendingNamings(); len(got) != 1 || got[0] != r.ID {
-			t.Fatalf("queued %v, want [%d]", got, r.ID)
-		}
+	answer := func(status int, name string) {
 		f.mu.Lock()
-		f.response, f.requests = `{"name":"`+name+`"}`, nil
+		f.status, f.requests, f.response = status, nil, `{"name":"`+name+`","description":"","quantity":null}`
 		f.mu.Unlock()
-		runPendingJobs()
-		if calls := f.generateCalls(); len(calls) != 1 || !strings.HasSuffix(calls[0].Prompt, "\nContents:\n"+sent) {
-			t.Fatalf("%+v", calls)
-		}
 	}
-	settled := func(want string) {
+	queued := func(want ...uint) {
 		t.Helper()
-		if b := state(room); b.Status != "ready" || b.Name != want || len(pendingNamings()) != 0 {
-			t.Fatalf("%+v, queued %v", b, pendingNamings())
+		if got := pendingNamings(); !slices.Equal(got, want) {
+			t.Fatalf("queued %v, want %v", got, want)
+		}
+	}
+	expect := func(r Record, status, name string) {
+		t.Helper()
+		if b := state(r); b.Status != status || b.Name != name {
+			t.Fatalf("%+v, want %s %q", b, status, name)
 		}
 	}
 
-	if n, err := missingContentsNames(true); n != 3 || err != nil || len(pendingNamings()) != 0 {
-		t.Fatalf("%d %v missing, queued %v", n, err, pendingNamings())
+	if n, err := missingContentsNames(true); n != 2 || err != nil {
+		t.Fatalf("%d %v missing", n, err)
 	}
-	if b := state(room); b.Status != "pending" {
-		t.Fatalf("%+v", b)
-	}
-	name(box, "Camping", "- Tent\n- Rope")
-	name(shelf, "Leisure", "- Camping\n- Books")
-	name(room, "Den", "- Leisure\n- Chair")
-	settled("Den")
+	queued()
+	expect(room, "pending", "")
+	queued(room.ID)
+	answer(0, "Den")
+	runPendingJobs()
+	expect(room, "ready", "Den")
+	expect(box, "pending", "")
+	queued(box.ID)
+	answer(0, "Camping")
+	runPendingJobs()
+	// The box's new name is nothing to the room.
+	expect(room, "ready", "Den")
+	expect(box, "ready", "Camping")
+	queued()
 
-	// A change deep inside is worked outwards, and the old names stay meanwhile.
-	db.Model(&Record{}).Where("title = 'Rope'").Update("title", "Stove")
-	if b := state(room); b.Status != "stale" || b.Name != "Den" {
-		t.Fatalf("%+v", b)
-	}
-	// The box's name comes out the same, so nothing further out needs anew.
-	name(box, "Camping", "- Tent\n- Stove")
-	settled("Den")
-
-	// A photo's name counts once it is made, not before.
+	// A photo's name counts once it is made, not before, for all that it is in.
 	lamp := mkThing(t, &box.ID, nil, namedThing{})
 	photo := cfgImageArtifact(t, &lamp.ID, nil, 2, 2)
 	EnqueueSuggestionJob(photo.ID, nil, "", "vision-m", "request")
-	if b := state(room); b.Status != "stale" || len(pendingNamings()) != 0 {
-		t.Fatalf("%+v, queued %v", b, pendingNamings())
-	}
-	f.mu.Lock()
-	f.response = `{"name":"Lamp","description":"","quantity":null}`
-	f.mu.Unlock()
+	expect(room, "stale", "Den")
+	expect(box, "stale", "Camping")
+	queued()
+	answer(0, "Lamp")
 	runPendingJobs()
-	name(box, "Camping & Lamps", "- Tent\n- Stove\n- Lamp")
-	name(shelf, "Leisure", "- Camping & Lamps\n- Books")
-	settled("Den")
+	queued(box.ID, room.ID)
+	answer(0, "New")
+	runPendingJobs()
+	calls := f.generateCalls()
+	if len(calls) != 2 || !strings.HasSuffix(calls[0].Prompt, "\nContents:\n- Tent\n- Rope\n- Lamp") ||
+		!strings.HasSuffix(calls[1].Prompt, "\nContents:\n- Shelf\n- Tent\n- Rope\n- Lamp") {
+		t.Fatalf("%+v", calls)
+	}
+	expect(room, "ready", "New")
+	expect(box, "ready", "New")
 
-	// What can't be named holds up the rest only until it is given up on.
-	db.Model(&Record{}).Where("title = 'Stove'").Update("title", "Axe")
-	state(room)
-	f.mu.Lock()
-	f.status = 500
-	f.mu.Unlock()
+	// The old name stays with a failure, which isn't retried for ever.
+	db.Model(&Record{}).Where("title = 'Rope'").Update("title", "Axe")
+	expect(box, "stale", "New")
+	answer(500, "")
 	for range maxSuggestionRetries {
 		runPendingJobs()
-		if b := state(room); b.Status != "stale" {
-			t.Fatalf("%+v", b)
-		}
+		expect(box, "stale", "New")
 		retryFailedSuggestionJobs()
 	}
 	runPendingJobs()
-	if b := state(box); b.Status != "failed" || b.Error != "boom (http error 500 from Ollama)" || b.Name != "Camping & Lamps" {
+	if b := state(box); b.Status != "failed" || b.Error != "boom (http error 500 from Ollama)" || b.Name != "New" {
 		t.Fatalf("%+v", b)
 	}
-	settled("Den")
-	f.mu.Lock()
-	f.status = 0
-	f.mu.Unlock()
+	queued()
 	if resp := api.Post(fmt.Sprintf("/api/record/%d/suggestion", box.ID)); resp.Code != 202 {
 		t.Fatal(resp.Code)
 	}
-	name(box, "Tools", "- Tent\n- Axe\n- Lamp")
-	name(shelf, "Mixed", "- Tools\n- Books")
-	name(room, "Den", "- Mixed\n- Chair")
-	settled("Den")
-
-	// Its own title ends the need for one, and what is out of it is out of the name.
-	db.Model(&shelf).Update("title", "Shelf")
-	state(room)
-	name(room, "Study", "- Shelf\n- Chair")
-	settled("Study")
-	if n, err := missingContentsNames(true); n != 0 || err != nil {
+	queued(box.ID)
+	answer(0, "Tools")
+	runPendingJobs()
+	expect(box, "ready", "Tools")
+	if n, err := missingContentsNames(true); n != 1 || err != nil {
 		t.Fatalf("%d %v missing", n, err)
 	}
+
+	// Never saved, but a loop must not hang it.
+	db.Model(&room).Update("parent_id", box.ID)
+	state(room)
 
 	if resp := api.Delete(fmt.Sprintf("/api/record/%d", box.ID)); resp.Code >= 300 {
 		t.Fatal(resp.Code)
@@ -278,7 +275,7 @@ func TestContentsNamesPerOwner(t *testing.T) {
 	if len(page.Jobs) != 1 || page.Jobs[0].RecordID == nil || *page.Jobs[0].RecordID != box.ID || page.Jobs[0].ArtifactID != 0 {
 		t.Fatalf("%+v", page)
 	}
-	if err := nameContainersOf(context.WithValue(dbCtx, usernameContextKey, "alice"), SuggestionJob{ArtifactID: 9999}); err != nil {
+	if err := nameContainersOf(context.WithValue(dbCtx, usernameContextKey, "alice"), 9999); err != nil {
 		t.Fatal(err)
 	}
 }
