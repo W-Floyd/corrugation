@@ -14,6 +14,7 @@ import 'label_link.dart';
 import 'label_pick.dart';
 import 'label_tracker.dart';
 import 'look_alikes.dart';
+import 'mover.dart';
 import 'photo.dart';
 import 'platform.dart';
 import 'record_store.dart';
@@ -31,6 +32,7 @@ class FinderPage extends StatefulWidget {
     required this.store,
     this.target,
     this.pick,
+    this.here,
   });
 
   final Settings settings;
@@ -40,6 +42,9 @@ class FinderPage extends StatefulWidget {
   final Record? target;
 
   final LabelPick? pick;
+
+  /// The container to offer moving things to.
+  final Record? here;
 
   @override
   State<FinderPage> createState() => _FinderPageState();
@@ -60,6 +65,21 @@ class _FinderPageState extends State<FinderPage>
   Size _view = Size.zero;
 
   Inventory? get _inventory => widget.store.inventory;
+
+  late final _mover = switch (widget.here) {
+    final here? => Mover(widget.store, here.id),
+    null => null,
+  };
+
+  String get _here => switch (widget.here) {
+    final here? => _nameOf(_inventory?[here.id] ?? here),
+    null => '',
+  };
+
+  Widget? _moveHere(Record r) => switch (_mover) {
+    final mover? => MoveHere(mover, r, to: _here),
+    null => null,
+  };
 
   Timer? _debounce;
   List<Record> _textHits = const [];
@@ -107,6 +127,7 @@ class _FinderPageState extends State<FinderPage>
     _debounce?.cancel();
     _ticker.dispose();
     _camera.dispose();
+    _mover?.dispose();
     widget.store.removeListener(_onRecords);
     _suggestions.dispose();
     _query.dispose();
@@ -329,6 +350,8 @@ class _FinderPageState extends State<FinderPage>
           api: widget.store.api,
           inventory: _inventory!,
           nameOf: _nameOf,
+          mover: _mover,
+          here: _here,
         ),
       );
       if (open != null && mounted) Navigator.pop(context, open);
@@ -386,9 +409,17 @@ class _FinderPageState extends State<FinderPage>
                     if ((box.description ?? '').isNotEmpty) box.description!,
                   ].join('\n'),
                 ),
-                trailing: FilledButton(
-                  onPressed: () => Navigator.pop(context, {'r': '${box.id}'}),
-                  child: const Text('Open'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 8,
+                  children: [
+                    ?_moveHere(box),
+                    FilledButton(
+                      onPressed: () =>
+                          Navigator.pop(context, {'r': '${box.id}'}),
+                      child: const Text('Open'),
+                    ),
+                  ],
                 ),
               ),
               const Divider(),
@@ -413,6 +444,12 @@ class _FinderPageState extends State<FinderPage>
     );
     if (open != null && mounted) Navigator.pop(context, open);
   }
+
+  static String? _problem(Mover? mover, Record r) =>
+      switch (mover?.problem(r)) {
+        final why? => 'Couldn’t move it: $why',
+        null => null,
+      };
 
   static String _path(List<Record> containers) =>
       containers.map((r) => r.name).join(' › ');
@@ -648,11 +685,8 @@ class _FinderPageState extends State<FinderPage>
           for (final r in hits)
             ListTile(
               title: Text(_nameOf(r)),
-              subtitle: Text(
-                _path(_inventory!.containersOf(r.id)),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+              subtitle: _Whereabouts(r, inventory: _inventory!, mover: _mover),
+              trailing: _moveHere(r),
               onTap: () => _seek([r]),
             ),
           if (_searching)
@@ -702,7 +736,7 @@ class _FinderPageState extends State<FinderPage>
         ? const <Record>[]
         : _inventory!.containersOf(only.id);
     return ListenableBuilder(
-      listenable: Listenable.merge([_found, _maybe]),
+      listenable: Listenable.merge([_found, _maybe, _mover]),
       builder: (context, _) {
         final found = _found.value;
         return Card(
@@ -722,15 +756,23 @@ class _FinderPageState extends State<FinderPage>
                     : _maybe.value
                     ? 'Dashed circles look like it, but may not be it'
                     : _hint(only),
+                if (only != null) ?_problem(_mover, only),
                 if (_lookError != null) 'Can’t compare its photos: $_lookError',
               ].join('\n'),
             ),
             trailing: only == null
                 ? null
-                : FilledButton.tonal(
-                    onPressed: () =>
-                        Navigator.pop(context, _inventory!.linkTo(only)),
-                    child: const Text('Open'),
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 8,
+                    children: [
+                      ?_moveHere(only),
+                      FilledButton.tonal(
+                        onPressed: () =>
+                            Navigator.pop(context, _inventory!.linkTo(only)),
+                        child: const Text('Open'),
+                      ),
+                    ],
                   ),
           ),
         );
@@ -740,6 +782,28 @@ class _FinderPageState extends State<FinderPage>
 }
 
 /// The items that look most like [photo].
+/// Where [record] is, and how moving it went.
+class _Whereabouts extends StatelessWidget {
+  const _Whereabouts(this.record, {required this.inventory, this.mover});
+
+  final Record record;
+  final Inventory inventory;
+  final Mover? mover;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([mover]),
+    builder: (context, _) => Text(
+      _FinderPageState._problem(mover, record) ??
+          _FinderPageState._path(
+            (mover?.store.inventory ?? inventory).containersOf(record.id),
+          ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    ),
+  );
+}
+
 class _LooksLike extends StatelessWidget {
   const _LooksLike({
     required this.photo,
@@ -747,6 +811,8 @@ class _LooksLike extends StatelessWidget {
     required this.api,
     required this.inventory,
     required this.nameOf,
+    required this.mover,
+    required this.here,
   });
 
   final Uint8List photo;
@@ -754,6 +820,10 @@ class _LooksLike extends StatelessWidget {
   final Api api;
   final Inventory inventory;
   final String Function(Record) nameOf;
+
+  /// Moves to the container that is called [here].
+  final Mover? mover;
+  final String here;
 
   /// The server ranks everything with a photo.
   static const _most = 12;
@@ -771,6 +841,19 @@ class _LooksLike extends StatelessWidget {
               'Items that look like this',
               style: Theme.of(context).textTheme.titleLarge,
             ),
+            subtitle: mover == null
+                ? null
+                : Text.rich(
+                    TextSpan(
+                      children: [
+                        const WidgetSpan(
+                          alignment: PlaceholderAlignment.middle,
+                          child: Icon(Icons.move_to_inbox, size: 16),
+                        ),
+                        TextSpan(text: ' moves it to $here'),
+                      ],
+                    ),
+                  ),
           ),
           if (answer.hasError)
             ListTile(
@@ -787,11 +870,8 @@ class _LooksLike extends StatelessWidget {
                       : Photo(api, r.photos.first),
                 ),
                 title: Text(nameOf(r)),
-                subtitle: Text(
-                  inventory.containersOf(r.id).map((c) => c.name).join(' › '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                subtitle: _Whereabouts(r, inventory: inventory, mover: mover),
+                trailing: mover == null ? null : MoveHere(mover!, r, to: here),
                 onTap: () => Navigator.pop(context, inventory.linkTo(r)),
               ),
           ] else

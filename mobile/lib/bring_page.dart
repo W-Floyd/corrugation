@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'commands.dart';
 import 'inventory.dart';
 import 'label_link.dart';
+import 'mover.dart';
 import 'new_photo.dart';
 import 'photo.dart';
 import 'record_card.dart';
@@ -52,9 +53,7 @@ class _BringPageState extends State<BringPage> {
   bool _searching = false;
   bool _smartFailed = false;
 
-  /// Where each thing moved came from, the last one last.
-  final _from = <int, int>{};
-  final _moving = <int>{};
+  late final _mover = Mover(_store, widget.here);
 
   RecordStore get _store => widget.store;
   Inventory? get _inventory => _store.inventory;
@@ -62,6 +61,7 @@ class _BringPageState extends State<BringPage> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _mover.dispose();
     _query.dispose();
     _focus.dispose();
     super.dispose();
@@ -129,7 +129,7 @@ class _BringPageState extends State<BringPage> {
   List<Record> _records(Inventory inventory) {
     final query = _query.text.trim();
     if (query.isEmpty && _photo == null) {
-      return [for (final id in _from.keys.toList().reversed) ?inventory[id]];
+      return [for (final id in _mover.moved) ?inventory[id]];
     }
     final ids = {
       if (query.isNotEmpty)
@@ -140,20 +140,12 @@ class _BringPageState extends State<BringPage> {
     return [for (final id in ids) ?inventory[id]];
   }
 
-  Future<void> _move(Record r, int to) async {
-    if (!_moving.add(r.id)) return;
-    setState(() {});
-    final from = _inventory![r.id]?.parentId ?? 0;
-    try {
-      await _store.api.move(r.id, to);
-      _from.remove(r.id);
-      if (to == widget.here) _from[r.id] = from;
-      await _store.reload();
-    } catch (e) {
-      if (mounted) _say('Couldn’t move ${widget.nameOf(r)}: $e');
-    }
+  Future<void> _tell(Record r, Future<void> move) async {
+    await move;
     if (!mounted) return;
-    setState(() => _moving.remove(r.id));
+    if (_mover.problem(r) case final why?) {
+      _say('Couldn’t move ${widget.nameOf(r)}: $why');
+    }
   }
 
   void _bring(Record r) {
@@ -162,7 +154,7 @@ class _BringPageState extends State<BringPage> {
       baseOffset: 0,
       extentOffset: _query.text.length,
     );
-    _move(r, widget.here);
+    _tell(r, _mover.bring(r));
   }
 
   Future<void> _scan() async {
@@ -193,7 +185,7 @@ class _BringPageState extends State<BringPage> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([_store, widget.names]),
+    listenable: Listenable.merge([_mover, widget.names]),
     builder: (context, _) {
       final inventory = _inventory;
       final here = inventory?[widget.here];
@@ -296,7 +288,7 @@ class _BringPageState extends State<BringPage> {
   Widget _row(Inventory inventory, Record r) {
     final movable = inventory.canHold(widget.here, r);
     final isHere = r.parentId == widget.here;
-    final from = isHere ? _from[r.id] : null;
+    final moved = _mover.wasMoved(r);
     final facts = recordFacts(r);
     return ListTile(
       key: ValueKey(r.id),
@@ -321,27 +313,27 @@ class _BringPageState extends State<BringPage> {
       ),
       subtitle: Text(
         isHere
-            ? (from == null ? 'Here already' : 'Moved here')
+            ? (moved ? 'Moved here' : 'Here already')
             : movable
             ? 'In ${pathOf(inventory.containersOf(r.id))}'
             : '${widget.nameOf(inventory[widget.here]!)} is inside it',
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
       ),
-      trailing: _moving.contains(r.id)
+      trailing: _mover.isMoving(r)
           ? const SizedBox.square(
               dimension: 24,
               child: CircularProgressIndicator(strokeWidth: 2),
             )
-          : from != null
+          : moved
           ? TextButton(
-              onPressed: () => _move(r, from),
+              onPressed: () => _tell(r, _mover.undo(r)),
               child: const Text('Undo'),
             )
           : movable
           ? const Icon(Icons.move_to_inbox)
           : null,
-      onTap: movable && !_moving.contains(r.id) ? () => _bring(r) : null,
+      onTap: movable && !_mover.isMoving(r) ? () => _bring(r) : null,
     );
   }
 }

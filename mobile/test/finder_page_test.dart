@@ -33,6 +33,7 @@ void main() {
     int target, {
     bool camera = false,
     LabelPick Function(Record)? pick,
+    int? here,
   }) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('flutter.baseflow.com/permissions/methods'),
@@ -67,6 +68,7 @@ void main() {
                     store: store,
                     target: pick == null ? record : null,
                     pick: pick?.call(record),
+                    here: store.inventory![here ?? 0],
                   ),
                 ),
               );
@@ -390,6 +392,60 @@ void main() {
     await tester.pump();
     // Once, though both squares found it.
     expect(find.widgetWithText(ListTile, 'Iron'), findsOneWidget);
+  });
+
+  Object? home(int id) =>
+      server.records.singleWhere((r) => r['ID'] == id)['ParentID'];
+
+  testWidgets('moves what looks like it to where it was opened from', (
+    tester,
+  ) async {
+    fakeCamera(tester);
+    server.hits = [1, 3];
+    await start(tester, 4, camera: true, here: 4);
+    await tap(tester, find.byTooltip('Search by what the camera sees'));
+    await tester.pump();
+    expect(find.textContaining('moves it to Kitchen'), findsOneWidget);
+    final row = find.widgetWithText(ListTile, 'Iron');
+    Finder inRow(Finder what) => find.descendant(of: row, matching: what);
+    final move = inRow(find.byTooltip('Move to Kitchen'));
+
+    server.failing.add('PATCH /api/record/3');
+    await tap(tester, move);
+    expect(inRow(find.text('Couldn’t move it: Broken')), findsOneWidget);
+    server.failing.clear();
+    await tap(tester, move);
+    expect(home(3), 4);
+    expect(inRow(find.text('Kitchen')), findsOneWidget);
+    // The rest are still there to move, and this to take back.
+    expect(find.byTooltip('Move to Kitchen'), findsOneWidget);
+    await tap(tester, inRow(find.text('Undo')));
+    expect(home(3), 2);
+    expect(inRow(find.text('Garage › Tool box')), findsOneWidget);
+    expect(opened, isNull);
+  });
+
+  testWidgets('moves what is searched for, but not what can’t be', (
+    tester,
+  ) async {
+    // Tool box, which is in Garage.
+    await start(tester, 3, here: 2);
+    // Iron is there already.
+    expect(find.byTooltip('Move to Tool box'), findsNothing);
+    await tap(tester, find.byTooltip('Clear'));
+    await tester.enterText(find.byType(EditableText), 'e');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.widgetWithText(ListTile, 'Garage'), findsOneWidget);
+    expect(find.byTooltip('Move to Tool box'), findsOneWidget);
+    await tap(tester, find.widgetWithText(ListTile, 'Kitchen'));
+    await tap(tester, find.byTooltip('Move to Tool box'));
+    expect(home(4), 2);
+    expect(find.text('Undo'), findsOneWidget);
+  });
+
+  testWidgets('offers no moving from the top level', (tester) async {
+    await start(tester, 3);
+    expect(find.byIcon(Icons.move_to_inbox), findsNothing);
   });
 
   testWidgets('says when a search by holding fails', (tester) async {

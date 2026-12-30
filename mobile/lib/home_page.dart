@@ -733,6 +733,7 @@ class _HomePageState extends State<HomePage> {
           settings: widget.settings,
           store: _store,
           target: target,
+          here: _place.container,
         ),
       ),
     );
