@@ -32,6 +32,13 @@ void main() {
             'ollamaModel': 'llava',
             'status': 'done',
           },
+          {
+            'id': 7,
+            'artifactID': 0,
+            'recordID': 1,
+            'ollamaModel': 'llava',
+            'status': 'done',
+          },
         ],
       };
     server.records.last['Artifacts'] = [
@@ -119,11 +126,12 @@ void main() {
     expect(server.writes.last, 'DELETE /api/embeddings/jobs status=failed');
     expect(chip('Failed 0'), findsOneWidget);
     await tap(tester, find.text('Suggestions'));
-    expect(chip('Done 1'), findsOneWidget);
+    expect(chip('Done 2'), findsOneWidget);
     expect(
       find.textContaining('Done · llava', findRichText: true),
-      findsOneWidget,
+      findsNWidgets(2),
     );
+    expect(find.byIcon(Icons.notes), findsOneWidget);
   });
 
   for (final admin in [false, true]) {

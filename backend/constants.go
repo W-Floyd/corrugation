@@ -28,6 +28,19 @@ var (
 - "quantity": estimated visible quantity as a whole number, or null if unclear (number or null)
 
 Respond with valid JSON only. No explanation, no markdown.`
+	// Examples, as qwen2.5vl:3b copied any name the rules quoted, and used every word they forbade.
+	ollamaContentsPrompt = `/no_think Name a box after what is in it, so that someone can tell from its label whether to open it. Return a JSON object with one field:
+- "name": two to six words in Title Case saying what most of the contents are, as specifically as fits. If they are of different kinds, join the two or three main ones with "&". Leave out odd ones. (string)
+
+Examples:
+Contents: Trowel; Tomato seeds; Pruning shears; Basil seeds; Gloves
+{"name": "Garden Tools & Seeds"}
+Contents: Tent pegs; Camping stove; Sleeping mat; Playing cards
+{"name": "Camping Gear"}
+Contents: Watercolours; Paint brushes; Knitting needles; Wool; Bus ticket
+{"name": "Painting & Knitting Supplies"}
+
+Respond with valid JSON only. No explanation, no markdown.`
 
 	embeddingSemaphore  = make(chan struct{}, 4)
 	suggestionSemaphore = make(chan struct{}, 1)

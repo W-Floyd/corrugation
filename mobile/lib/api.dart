@@ -93,8 +93,15 @@ class Suggestion {
   final int? quantity;
 }
 
-/// Where the server is at with a [Suggestion]. None is [found] while it is [pending], or if there is
-/// nothing to suggest from. If it [failed], an older one may still be found.
+/// What a suggestion is made from: a photo ('artifact'), with the others of the same record, or what
+/// is in a record ('record').
+typedef SuggestionSource = ({String kind, int id});
+
+SuggestionSource fromPhoto(int photo) => (kind: 'artifact', id: photo);
+SuggestionSource fromContents(int record) => (kind: 'record', id: record);
+
+/// Where the server is at with a [Suggestion]. While it is [pending], or if it [failed], an older one
+/// may still be [found]. None is if there is nothing to suggest from.
 typedef SuggestionStatus = ({Suggestion? found, bool pending, String? failed});
 
 /// One of [sheets]. The warnings are of what may not print or scan well on any.
@@ -173,7 +180,8 @@ enum JobKind {
   final String path;
 }
 
-/// A piece of AI work: indexing a record or a photo for search, or suggesting text for a photo.
+/// A piece of AI work: indexing a record or a photo for search, or suggesting text for a photo
+/// or a name for a record from what is in it.
 class Job {
   Job.fromJson(JobKind kind, Map<String, dynamic> json)
     : id = json['id'] as int,
@@ -192,7 +200,10 @@ class Job {
           : json['recordID'] as int?,
       photo = json['jobType'] == 'record'
           ? null
-          : (json['artifactID'] ?? json['targetID']) as int;
+          : switch ((json['artifactID'] ?? json['targetID']) as int) {
+              0 => null,
+              final photo => photo,
+            };
 
   final int id;
 
@@ -206,7 +217,7 @@ class Job {
   /// Not known for the indexing of a photo.
   final int? record;
 
-  /// Null for the indexing of a record's text.
+  /// Null for work on a record itself.
   final int? photo;
 }
 
@@ -383,12 +394,14 @@ class Api {
           as int;
 
   /// A `suggestion_progress` message follows while it is pending.
-  Future<SuggestionStatus> suggestion(int photo) async {
-    final body = _object(await _get('/api/artifact/$photo/suggestion'));
+  Future<SuggestionStatus> suggestion(SuggestionSource source) async {
+    final body = _object(
+      await _get('/api/${source.kind}/${source.id}/suggestion'),
+    );
     final status = body['status'];
     final failed = status == 'failed';
     return (
-      found: status == 'ready' || (failed && body['name'] != null)
+      found: status == 'ready' || body['name'] != null
           ? Suggestion.fromJson(body)
           : null,
       pending: status == 'pending' || status == 'stale',
@@ -397,8 +410,8 @@ class Api {
   }
 
   /// Has the server try again after it failed.
-  Future<void> retrySuggestion(int photo) =>
-      _send('POST', '/api/artifact/$photo/suggestion');
+  Future<void> retrySuggestion(SuggestionSource source) =>
+      _send('POST', '/api/${source.kind}/${source.id}/suggestion');
 
   /// For a photo not uploaded yet.
   Future<Suggestion> suggest(

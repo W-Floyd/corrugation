@@ -64,6 +64,9 @@ class FakeServer {
   /// Holds up photos until completed.
   Completer<void>? stalled;
   Map<String, Object?> suggestion = {'status': 'pending'};
+
+  /// By container; null if the server is too old to name them.
+  Map<int, Map<String, Object?>>? names = {};
   Map<String, Object?> userConfig = {};
   Map<String, Object?> serverConfig = {
     'infinityTextModel': 'bge',
@@ -71,6 +74,7 @@ class FakeServer {
     'enabledBarcodeFormats': ['QR_CODE'],
     'ollamaNumCtx': 4096,
     'ollamaSuggestPrompt': 'Name it.',
+    'ollamaContentsPrompt': 'Label it.',
     'logLevel': 'panic',
     'allowLocalUsernameLogin': false,
     'envInfinityTextModel': 'bge',
@@ -140,6 +144,11 @@ class FakeServer {
         ];
       }
       return http.Response('', 204);
+    }
+    if (path.startsWith('/api/record/') && path.endsWith('/suggestion')) {
+      final names = this.names;
+      if (names == null) return http.Response('', 404);
+      return json(names[int.parse(path.split('/')[3])] ?? {'status': 'none'});
     }
     if (path.endsWith('/suggestion')) return json(suggestion);
     if (path.endsWith('/similar')) {

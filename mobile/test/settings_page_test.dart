@@ -90,13 +90,18 @@ void main() {
     await tap(tester, find.text('EAN-13'));
     await tap(tester, find.byTooltip('Choose a model'));
     await tap(tester, find.text('llava'));
-    await tap(tester, find.text('Start from the server’s prompt'));
+    await tap(tester, find.text('Start from the server’s prompt').first);
     await tester.enterText(field('Prompt'), 'Name it. Be brief.');
+    await tester.pump();
+    await tap(tester, find.text('Start from the server’s prompt'));
+    expect(find.text('Label it.'), findsWidgets);
+    await tester.enterText(field('Prompt for naming a box'), 'Label it well.');
     await tap(tester, save());
     expect(sent(), {
       'enabledBarcodeFormats': ['QR_CODE', 'EAN_13'],
       'ollamaVisionModel': 'llava',
       'ollamaSuggestPrompt': 'Name it. Be brief.',
+      'ollamaContentsPrompt': 'Label it well.',
     });
 
     // Let the message over the bottom of the page go.

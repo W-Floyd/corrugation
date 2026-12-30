@@ -327,16 +327,18 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     ),
     const SettingsHeading('AI suggestions'),
-    for (final f in suggestionFields) _input(f, server),
-    if (_texts[promptKey]!.text.isEmpty && server[promptKey] is String)
-      Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton(
-          onPressed: () =>
-              _texts[promptKey]!.text = server[promptKey] as String,
-          child: const Text('Start from the server’s prompt'),
+    for (final f in suggestionFields) ...[
+      _input(f, server),
+      if (f.key case promptKey || contentsPromptKey
+          when _texts[f.key]!.text.isEmpty && server[f.key] is String)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: () => _texts[f.key]!.text = server[f.key] as String,
+            child: const Text('Start from the server’s prompt'),
+          ),
         ),
-      ),
+    ],
     const SettingsHeading('Codes in photos'),
     ..._codes(_formatsIn(server) ?? const {}),
   ];

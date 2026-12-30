@@ -20,7 +20,7 @@ var GetArtifactSuggestionOperation = huma.Operation{
 }
 
 type ArtifactSuggestionBody struct {
-	// "ready", "pending", "stale" (being replaced), "failed" or "none" (not a photo)
+	// "ready", "pending", "stale" (being replaced), "failed" or "none" (nothing to go by)
 	Status      string `json:"status"`
 	Error       string `json:"error,omitempty"`
 	Name        string `json:"name,omitempty"`
@@ -162,7 +162,7 @@ func suggestibleArtifact(id uint) (bool, error) {
 
 type SuggestionJobInfo struct {
 	ID          uint      `json:"id"`
-	ArtifactID  uint      `json:"artifactID"`
+	ArtifactID  uint      `json:"artifactID" doc:"0 when naming a record from what is in it"`
 	RecordID    *uint     `json:"recordID,omitempty"`
 	OllamaModel string    `json:"ollamaModel"`
 	Username    string    `json:"username"`
@@ -235,10 +235,14 @@ func ListSuggestionJobs(ctx context.Context, input *struct {
 
 	infos := make([]SuggestionJobInfo, len(jobs))
 	for i, j := range jobs {
+		recordID := recordByArtifact[j.ArtifactID]
+		if j.RecordID != 0 {
+			recordID = &j.RecordID
+		}
 		infos[i] = SuggestionJobInfo{
 			ID:          j.ID,
 			ArtifactID:  j.ArtifactID,
-			RecordID:    recordByArtifact[j.ArtifactID],
+			RecordID:    recordID,
 			OllamaModel: j.OllamaModel,
 			Username:    j.Username,
 			Status:      j.Status,

@@ -50,6 +50,7 @@ const userConfig = ref({
   ollamaNumCtx: null as number | null,
   ollamaImageMaxDim: null as number | null,
   ollamaSuggestPrompt: null as string | null,
+  ollamaContentsPrompt: null as string | null,
 });
 const userConfigLoading = ref(false);
 const userConfigSaving = ref(false);
@@ -76,6 +77,7 @@ const globalConfig = ref({
   ollamaNumCtx: 4096,
   ollamaImageMaxDim: 512,
   ollamaSuggestPrompt: "",
+  ollamaContentsPrompt: "",
   envInfinityTextModel: "",
   envInfinityImageModel: "",
   envInfinityQueryPrefix: "",
@@ -303,6 +305,10 @@ const ollamaUserOverrides = computed(() => ({
     !!userConfig.value.ollamaSuggestPrompt &&
     userConfig.value.ollamaSuggestPrompt !==
       globalConfig.value.ollamaSuggestPrompt,
+  contentsPrompt:
+    !!userConfig.value.ollamaContentsPrompt &&
+    userConfig.value.ollamaContentsPrompt !==
+      globalConfig.value.ollamaContentsPrompt,
 }));
 
 // Null out a user field if it matches the global value — pass-through to global.
@@ -332,6 +338,7 @@ async function loadUserConfig() {
       ollamaNumCtx: gcfg.ollamaNumCtx ?? 4096,
       ollamaImageMaxDim: gcfg.ollamaImageMaxDim ?? 512,
       ollamaSuggestPrompt: gcfg.ollamaSuggestPrompt ?? "",
+      ollamaContentsPrompt: gcfg.ollamaContentsPrompt ?? "",
     };
     userConfig.value = {
       infinityTextModel: cfg.infinityTextModel ?? "",
@@ -345,6 +352,7 @@ async function loadUserConfig() {
       ollamaNumCtx: cfg.ollamaNumCtx ?? null,
       ollamaImageMaxDim: cfg.ollamaImageMaxDim ?? null,
       ollamaSuggestPrompt: cfg.ollamaSuggestPrompt ?? null,
+      ollamaContentsPrompt: cfg.ollamaContentsPrompt ?? null,
     };
   } catch {
     // toast already shown by apiFetch
@@ -398,6 +406,10 @@ async function saveUserConfig() {
         userConfig.value.ollamaSuggestPrompt || null,
         globalConfig.value.ollamaSuggestPrompt,
       ),
+      ollamaContentsPrompt: ollamaNullIfGlobal(
+        userConfig.value.ollamaContentsPrompt || null,
+        globalConfig.value.ollamaContentsPrompt,
+      ),
     });
     toastsStore.add("User settings saved", "success");
   } catch {
@@ -430,6 +442,7 @@ async function loadGlobalConfig() {
       ollamaNumCtx: cfg.ollamaNumCtx ?? 4096,
       ollamaImageMaxDim: cfg.ollamaImageMaxDim ?? 512,
       ollamaSuggestPrompt: cfg.ollamaSuggestPrompt ?? "",
+      ollamaContentsPrompt: cfg.ollamaContentsPrompt ?? "",
       envInfinityTextModel: cfg.envInfinityTextModel ?? "",
       envInfinityImageModel: cfg.envInfinityImageModel ?? "",
       envInfinityQueryPrefix: cfg.envInfinityQueryPrefix ?? "",
@@ -1130,6 +1143,29 @@ onMounted(() => {
             />
           </div>
 
+          <div>
+            <label class="mb-1 block text-sm font-medium"
+              >Prompt for naming a box from its contents</label
+            >
+            <textarea
+              :value="
+                userConfig.ollamaContentsPrompt ??
+                globalConfig.ollamaContentsPrompt
+              "
+              @input="
+                userConfig.ollamaContentsPrompt =
+                  ($event.target as HTMLTextAreaElement).value || null
+              "
+              rows="6"
+              :class="[
+                'w-full rounded-lg border bg-white px-3 py-2 font-mono text-xs dark:bg-gray-800',
+                ollamaUserOverrides.contentsPrompt
+                  ? 'border-purple-400 ring-1 ring-purple-400'
+                  : 'border-gray-300 dark:border-gray-600',
+              ]"
+            />
+          </div>
+
           <hr class="border-gray-200 dark:border-gray-700" />
           <p class="text-xs text-gray-500 dark:text-gray-400">
             Barcode / QR code detection
@@ -1600,6 +1636,21 @@ onMounted(() => {
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
               Changing the prompt marks existing suggestions as stale — the
               backfill will regenerate them automatically.
+            </p>
+          </div>
+
+          <div>
+            <label class="mb-1 block text-sm font-medium"
+              >Prompt for naming a box from its contents</label
+            >
+            <textarea
+              v-model="globalConfig.ollamaContentsPrompt"
+              rows="6"
+              placeholder="Built-in default (leave blank to use default)"
+              class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 font-mono text-xs dark:border-gray-600 dark:bg-gray-800"
+            />
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              The names of what is inside are added after it.
             </p>
           </div>
 

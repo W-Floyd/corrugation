@@ -195,9 +195,10 @@ export const useRecordsStore = defineStore("records", () => {
         return;
       }
       if (e.data.startsWith("suggestion_progress:")) {
-        // suggestion_progress:{jobID}:artifact:{artifactID}
+        // suggestion_progress:{jobID}:artifact:{artifactID}, or record:{recordID}
         const parts = e.data.split(":");
-        const artifactId = parts[3] ? parseInt(parts[3], 10) : null;
+        const artifactId =
+          parts[2] === "artifact" && parts[3] ? parseInt(parts[3], 10) : null;
         if (artifactId) {
           window.dispatchEvent(
             new CustomEvent("suggestion_progress", {

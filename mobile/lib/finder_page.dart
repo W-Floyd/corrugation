@@ -398,7 +398,7 @@ class _FinderPageState extends State<FinderPage>
             children: [
               ListTile(
                 title: Text(
-                  box.name,
+                  _nameOf(box),
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 subtitle: Text(

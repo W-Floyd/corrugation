@@ -208,7 +208,8 @@ void main() {
   const suggestions = <(String, String?, bool, String?)>[
     ('{"status":"ready","name":" Drill ","quantity":2}', 'Drill', false, null),
     ('{"status":"pending"}', null, true, null),
-    ('{"status":"stale","name":"Old"}', null, true, null),
+    ('{"status":"stale"}', null, true, null),
+    ('{"status":"stale","name":"Old"}', 'Old', true, null),
     ('{"status":"failed","error":"Boom"}', null, false, 'Boom'),
     ('{"status":"failed","error":"Boom","name":"Old"}', 'Old', false, 'Boom'),
     ('{"status":"failed"}', null, false, 'Unknown error'),
@@ -216,7 +217,7 @@ void main() {
   ];
   for (final (body, title, pending, failed) in suggestions) {
     test('suggestion $body', () async {
-      final got = await api(200, body).suggestion(1);
+      final got = await api(200, body).suggestion(fromPhoto(1));
       expect(
         (got.found?.title, got.pending, got.failed),
         (title, pending, failed),

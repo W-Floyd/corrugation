@@ -8,12 +8,12 @@ import (
 	"image/jpeg"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/boxes-ltd/imaging"
+	"gorm.io/gorm"
 )
 
 // closed once the Ollama health check succeeds; workers block until then
@@ -76,14 +76,16 @@ const suggestionFailureRest = 10 * time.Minute
 
 type SuggestionJob struct {
 	Model
+	// The photo to suggest from; 0 if naming RecordID from what is in it.
 	ArtifactID  uint   `gorm:"not null;index:idx_suggestion_job_dedup"`
+	RecordID    uint   `gorm:"not null;default:0"`
 	OllamaModel string `gorm:"not null;index:idx_suggestion_job_dedup"`
 	OwnerID     *uint  `gorm:"index"`
 	Username    string
 	Status      string `gorm:"not null;index"`
 	ErrorMsg    string
 	RetryCount  int
-	Source      string // "store", "backfill"
+	Source      string // "store", "backfill", "contents"…
 	DurationMs  *int64
 }
 
@@ -121,33 +123,40 @@ var activeSuggestionJobs sync.Map // uint → struct{}
 
 // EnqueueSuggestionJob creates a job if no pending/processing job exists for the same artifact+model.
 func EnqueueSuggestionJob(artifactID uint, ownerID *uint, username, ollamaModel, source string) {
+	enqueueSuggestion(SuggestionJob{
+		ArtifactID:  artifactID,
+		OllamaModel: ollamaModel,
+		OwnerID:     ownerID,
+		Username:    username,
+		Source:      source,
+	})
+}
+
+// jobsLike finds those about the same thing.
+func jobsLike(job SuggestionJob) *gorm.DB {
+	return db.Where("artifact_id = ? AND record_id = ? AND ollama_model = ?", job.ArtifactID, job.RecordID, job.OllamaModel)
+}
+
+func enqueueSuggestion(job SuggestionJob) {
 	if db == nil {
 		return
 	}
 
 	var count int64
-	db.Model(&SuggestionJob{}).
-		Where("artifact_id = ? AND ollama_model = ? AND status IN ?",
-			artifactID, ollamaModel, []string{JobStatusPending, JobStatusProcessing}).
+	jobsLike(job).Model(&SuggestionJob{}).
+		Where("status IN ?", []string{JobStatusPending, JobStatusProcessing}).
 		Count(&count)
 	if count > 0 {
 		return
 	}
 
-	job := SuggestionJob{
-		ArtifactID:  artifactID,
-		OllamaModel: ollamaModel,
-		OwnerID:     ownerID,
-		Username:    username,
-		Status:      JobStatusPending,
-		Source:      source,
-	}
+	job.Status = JobStatusPending
 	if err := db.Create(&job).Error; err != nil {
 		Log.Errorw("failed to enqueue suggestion job", "error", err)
 		return
 	}
 	if !isOllamaReady() {
-		BroadcastToUser(username, "suggestion_server_offline")
+		BroadcastToUser(job.Username, "suggestion_server_offline")
 	}
 
 	select {
@@ -159,9 +168,12 @@ func EnqueueSuggestionJob(artifactID uint, ownerID *uint, username, ollamaModel,
 
 // latestSuggestionJob returns nil if there has been none.
 func latestSuggestionJob(artifactID uint, ollamaModel string) (*SuggestionJob, error) {
+	return latestJobLike(SuggestionJob{ArtifactID: artifactID, OllamaModel: ollamaModel})
+}
+
+func latestJobLike(job SuggestionJob) (*SuggestionJob, error) {
 	var jobs []SuggestionJob
-	err := db.Where("artifact_id = ? AND ollama_model = ?", artifactID, ollamaModel).
-		Order("id DESC").Limit(1).Find(&jobs).Error
+	err := jobsLike(job).Order("id DESC").Limit(1).Find(&jobs).Error
 	if err != nil || len(jobs) == 0 {
 		return nil, err
 	}
@@ -170,12 +182,15 @@ func latestSuggestionJob(artifactID uint, ollamaModel string) (*SuggestionJob, e
 
 // restartSuggestionJob replaces failed jobs with one that has all its retries left.
 func restartSuggestionJob(artifactID uint, ownerID *uint, username, ollamaModel string) error {
-	if err := db.Where("artifact_id = ? AND ollama_model = ? AND status = ?", artifactID, ollamaModel, JobStatusFailed).
-		Delete(&SuggestionJob{}).Error; err != nil {
+	if err := deleteFailedJobsLike(SuggestionJob{ArtifactID: artifactID, OllamaModel: ollamaModel}); err != nil {
 		return err
 	}
 	EnqueueSuggestionJob(artifactID, ownerID, username, ollamaModel, "request")
 	return nil
+}
+
+func deleteFailedJobsLike(job SuggestionJob) error {
+	return jobsLike(job).Where("status = ?", JobStatusFailed).Delete(&SuggestionJob{}).Error
 }
 
 // StartSuggestionWorkers recovers pending DB jobs and starts worker goroutines.
@@ -227,8 +242,23 @@ func StartSuggestionWorkers() {
 }
 
 func broadcastSuggestionProgress(job SuggestionJob) {
-	msg := "suggestion_progress:" + strconv.FormatUint(uint64(job.ID), 10) + ":artifact:" + strconv.FormatUint(uint64(job.ArtifactID), 10)
-	BroadcastToUser(job.Username, msg)
+	kind, id := "artifact", job.ArtifactID
+	if job.RecordID != 0 {
+		kind, id = "record", job.RecordID
+	}
+	BroadcastToUser(job.Username, fmt.Sprintf("suggestion_progress:%d:%s:%d", job.ID, kind, id))
+}
+
+// finishSuggestionJob is for once the job's outcome is saved.
+func finishSuggestionJob(ctx context.Context, job SuggestionJob, failed bool) {
+	broadcastSuggestionProgress(job)
+	// Until it is given up on, containers wait for it.
+	if failed && job.RetryCount < maxSuggestionRetries {
+		return
+	}
+	if err := nameContainersOf(ctx, job); err != nil {
+		Log.Errorw("naming containers failed", "jobID", job.ID, "error", err)
+	}
 }
 
 func suggestionWorkerLoop() {
@@ -251,6 +281,12 @@ func processSuggestionJob(jobID uint) {
 		return
 	}
 
+	ctx := context.WithValue(dbCtx, usernameContextKey, job.Username)
+	if job.RecordID != 0 {
+		runSuggestionJob(ctx, job, processContentsNameJob)
+		return
+	}
+
 	// Fast dedup: skip if a fresh suggestion (matching the job owner's prompt hash) already exists.
 	var jobUser *User
 	if job.Username != "" {
@@ -268,7 +304,6 @@ func processSuggestionJob(jobID uint) {
 	if len(existing) > 0 {
 		// The text embedding can be missing (e.g. text model changed); rebuild it
 		// from the stored suggestion instead of asking Ollama again.
-		ctx := context.WithValue(dbCtx, usernameContextKey, job.Username)
 		s := ItemSuggestions{Name: existing[0].Name, Description: existing[0].Description}
 		status, problem := JobStatusDone, ""
 		if err := ensureSuggestionTextEmbedding(job.ArtifactID, s, ctx); err != nil {
@@ -276,15 +311,30 @@ func processSuggestionJob(jobID uint) {
 			status, problem = JobStatusFailed, err.Error()
 		}
 		db.Model(&job).Updates(map[string]interface{}{"status": status, "error_msg": problem})
-		broadcastSuggestionProgress(job)
+		finishSuggestionJob(ctx, job, status == JobStatusFailed)
 		return
 	}
+	runSuggestionJob(ctx, job, func(ctx context.Context, job SuggestionJob) error {
+		return processArtifactSuggestionJob(job.ArtifactID, job.OllamaModel, ctx)
+	})
+}
 
+func processContentsNameJob(ctx context.Context, job SuggestionJob) error {
+	n, err := newContentsNamer(ctx)
+	if err != nil {
+		return err
+	}
+	_, user, _, _ := UserFromContext(ctx)
+	address, _, _, numCtx, _ := effectiveOllamaConfig(user)
+	n.model = job.OllamaModel
+	return n.make(job.RecordID, address, numCtx)
+}
+
+func runSuggestionJob(ctx context.Context, job SuggestionJob, process func(context.Context, SuggestionJob) error) {
 	activeSuggestionJobs.Store(job.ID, struct{}{})
 	defer activeSuggestionJobs.Delete(job.ID)
-	ctx := context.WithValue(dbCtx, usernameContextKey, job.Username)
 	start := time.Now()
-	genErr := processArtifactSuggestionJob(job.ArtifactID, job.OllamaModel, ctx)
+	genErr := process(ctx, job)
 	ms := time.Since(start).Milliseconds()
 
 	if genErr != nil {
@@ -293,7 +343,7 @@ func processSuggestionJob(jobID uint) {
 			"error_msg":   genErr.Error(),
 			"duration_ms": ms,
 		})
-		Log.Errorw("suggestion job failed", "jobID", job.ID, "artifactID", job.ArtifactID, "error", genErr)
+		Log.Errorw("suggestion job failed", "jobID", job.ID, "artifactID", job.ArtifactID, "recordID", job.RecordID, "error", genErr)
 	} else {
 		db.Model(&job).Updates(map[string]interface{}{
 			"status":      JobStatusDone,
@@ -302,7 +352,7 @@ func processSuggestionJob(jobID uint) {
 		triggerSuggestionRetry()
 	}
 
-	broadcastSuggestionProgress(job)
+	finishSuggestionJob(ctx, job, genErr != nil)
 }
 
 func toJPEG(data []byte, maxDim int) ([]byte, error) {
@@ -592,10 +642,12 @@ func backfillArtifactSuggestions() error {
 	}
 
 	Log.Infow("backfill: enqueued suggestion jobs", "count", len(artifacts))
-	return nil
+	// After the photos, as they are named from those too.
+	return backfillContentsNames()
 }
 
-// SuggestionBackfillCount returns the number of artifacts without a cached suggestion for the given model.
+// SuggestionBackfillCount returns the number of artifacts without a cached suggestion for the given model,
+// and of untitled containers without a current name.
 func SuggestionBackfillCount(model string) (int64, error) {
 	_, _, prompt, _, _ := effectiveOllamaConfig()
 	var count int64
@@ -609,7 +661,11 @@ func SuggestionBackfillCount(model string) (int64, error) {
 		return count, err
 	}
 	stale, err := staleRecordSuggestions(model, suggestionPromptHash(prompt))
-	return count + int64(len(stale)), err
+	if err != nil {
+		return count, err
+	}
+	unnamed, err := missingContentsNames(true)
+	return count + int64(len(stale)) + unnamed, err
 }
 
 // staleRecordSuggestions returns, per record with several photos, its first

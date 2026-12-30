@@ -57,6 +57,7 @@ const searchFields = <SettingField>[
 
 const visionModelKey = 'ollamaVisionModel';
 const promptKey = 'ollamaSuggestPrompt';
+const contentsPromptKey = 'ollamaContentsPrompt';
 const formatsKey = 'enabledBarcodeFormats';
 
 const suggestionFields = <SettingField>[
@@ -89,6 +90,13 @@ const suggestionFields = <SettingField>[
     exact: false,
   ),
   (key: promptKey, label: 'Prompt', help: null, least: null, exact: false),
+  (
+    key: contentsPromptKey,
+    label: 'Prompt for naming a box',
+    help: 'The names of what is inside are added after it',
+    least: null,
+    exact: false,
+  ),
 ];
 
 const aiFields = [...searchFields, ...suggestionFields];
@@ -247,7 +255,7 @@ class SettingInput extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final long = field.key == promptKey;
+    final long = field.key == promptKey || field.key == contentsPromptKey;
     return Padding(
       padding: const EdgeInsets.only(top: 16),
       child: TextFormField(

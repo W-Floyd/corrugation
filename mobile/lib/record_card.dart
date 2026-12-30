@@ -70,12 +70,15 @@ class RecordCard extends StatelessWidget {
       color: colors.onSurfaceVariant,
     );
     final facts = recordFacts(record);
-    final standIn = suggested ?? (suggesting ? 'Generating…' : null);
+    // Until there is one, a reference number tells more.
+    final waiting =
+        suggesting && suggested == null && (record.ref ?? '').trim().isEmpty;
+    final standIn = suggested ?? (waiting ? 'Generating…' : null);
     final name = Text(
       standIn ?? record.name,
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
-      semanticsLabel: suggesting && suggested == null
+      semanticsLabel: waiting
           ? '${record.name}, AI suggestion generating'
           : null,
       style: standIn == null
@@ -158,7 +161,7 @@ class RecordCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     suggesting ? Pulse(child: name) : name,
-                    if (suggesting && suggested != null)
+                    if (suggesting && !waiting)
                       Text(
                         'Generating…',
                         maxLines: 1,

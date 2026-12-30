@@ -71,6 +71,7 @@ func InitAndMigrateDB() error {
 		&APIKey{},
 		&Artifact{},
 		&ArtifactSuggestion{},
+		&ContentsName{},
 		&EmbeddingJob{},
 		&Embedding{},
 		&GlobalConfig{},

@@ -906,6 +906,7 @@ class _HomePageState extends State<HomePage> {
       Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 0), child: bar),
       if (_search.active && !_search.byPhoto) _filters(place),
       _Breadcrumbs(
+        nameOf: (r) => _suggestions.nameFor(r) ?? r.name,
         path: [
           if (place.container case final container?) ...[
             ..._store.inventory!.containersOf(container.id),
@@ -1327,12 +1328,14 @@ class _Breadcrumbs extends StatelessWidget {
   const _Breadcrumbs({
     required this.path,
     required this.inventory,
+    required this.nameOf,
     required this.onOpen,
     required this.onDetails,
     required this.onDrop,
   });
 
   final List<Record> path;
+  final String Function(Record) nameOf;
   final Inventory? inventory;
   final void Function(int id) onOpen;
   final void Function(Record) onDetails;
@@ -1365,7 +1368,7 @@ class _Breadcrumbs extends StatelessWidget {
                       const Icon(Icons.chevron_right, size: 18),
                       _crumb(
                         r.id,
-                        r.name,
+                        nameOf(r),
                         here,
                         i == path.length - 1 ? null : () => onOpen(r.id),
                       ),
@@ -1377,7 +1380,7 @@ class _Breadcrumbs extends StatelessWidget {
           ),
           if (path.isNotEmpty)
             IconButton(
-              tooltip: 'About ${path.last.name}',
+              tooltip: 'About ${nameOf(path.last)}',
               icon: const Icon(Icons.info_outline),
               onPressed: () => onDetails(path.last),
             ),

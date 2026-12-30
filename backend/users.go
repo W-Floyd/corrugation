@@ -22,6 +22,7 @@ type User struct {
 	OllamaNumCtx               *int
 	OllamaImageMaxDim          *int
 	OllamaSuggestPrompt        *string
+	OllamaContentsPrompt       *string
 }
 
 var userCache sync.Map // username → User

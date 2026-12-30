@@ -103,7 +103,7 @@ func generateItemSuggestions(address, model, prompt string, numCtx int, images .
 		b64[i] = base64.StdEncoding.EncodeToString(img)
 	}
 
-	schema := map[string]any{
+	answer, err := askOllama(address, model, prompt, numCtx, map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"name":        map[string]any{"type": "string"},
@@ -111,11 +111,23 @@ func generateItemSuggestions(address, model, prompt string, numCtx int, images .
 			"quantity":    map[string]any{"type": []any{"integer", "null"}},
 		},
 		"required": []string{"name", "description", "quantity"},
+	}, b64...)
+	if err != nil {
+		return ItemSuggestions{}, err
 	}
+	var suggestions ItemSuggestions
+	if err = json.Unmarshal([]byte(answer), &suggestions); err != nil {
+		return ItemSuggestions{}, errors.New("ollama returned non-JSON response: " + answer)
+	}
+	return suggestions, nil
+}
+
+// askOllama returns the model's answer, JSON of the given schema. Images are in base64.
+func askOllama(address, model, prompt string, numCtx int, schema map[string]any, images ...string) (string, error) {
 	reqBody := ollamaGenerateRequest{
 		Model:  model,
 		Prompt: prompt,
-		Images: b64,
+		Images: images,
 		Stream: false,
 		Format: schema,
 		Options: map[string]any{
@@ -130,19 +142,19 @@ func generateItemSuggestions(address, model, prompt string, numCtx int, images .
 
 	body, err := json.Marshal(reqBody)
 	if err != nil {
-		return ItemSuggestions{}, err
+		return "", err
 	}
 
 	client := &http.Client{Timeout: 5 * time.Minute}
 	resp, err := client.Post(address+"/api/generate", "application/json", bytes.NewBuffer(body))
 	if err != nil {
-		return ItemSuggestions{}, err
+		return "", err
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return ItemSuggestions{}, err
+		return "", err
 	}
 	if resp.StatusCode != http.StatusOK {
 		problem := strings.TrimSpace(string(respBody))
@@ -152,23 +164,18 @@ func generateItemSuggestions(address, model, prompt string, numCtx int, images .
 		if json.Unmarshal(respBody, &reply) == nil && reply.Error != "" {
 			problem = reply.Error
 		}
-		return ItemSuggestions{}, fmt.Errorf("%s (http error %d from Ollama)", problem, resp.StatusCode)
+		return "", fmt.Errorf("%s (http error %d from Ollama)", problem, resp.StatusCode)
 	}
 
 	var ollamaResp ollamaGenerateResponse
 	if err = json.Unmarshal(respBody, &ollamaResp); err != nil {
-		return ItemSuggestions{}, err
+		return "", err
 	}
 
 	if ollamaResp.Response == "" {
-		return ItemSuggestions{}, errors.New("ollama returned an empty response — model may not support vision or JSON output")
+		return "", errors.New("ollama returned an empty response — model may not support vision or JSON output")
 	}
-	var suggestions ItemSuggestions
-	if err = json.Unmarshal([]byte(ollamaResp.Response), &suggestions); err != nil {
-		return ItemSuggestions{}, errors.New("ollama returned non-JSON response: " + ollamaResp.Response)
-	}
-
-	return suggestions, nil
+	return ollamaResp.Response, nil
 }
 
 // effectiveOllamaConfig returns the active Ollama address, vision model, and num_ctx.

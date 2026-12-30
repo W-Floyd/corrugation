@@ -84,11 +84,12 @@ class _EditPageState extends State<EditPage> {
   String? _suggestError;
   Suggestion? _suggestion;
 
-  /// The saved photo the server gave up on, until told to try again.
-  int? _gaveUp;
+  /// What the server gave up on, until told to try again.
+  SuggestionSource? _gaveUp;
 
-  /// The saved photo whose suggestion the server is still working on.
-  int? _awaited;
+  /// What the server is still working on a suggestion from.
+  SuggestionSource? _awaited;
+  bool _fromContents = false;
   late final StreamSubscription<String> _events;
 
   Api get _api => widget.store.api;
@@ -172,8 +173,10 @@ class _EditPageState extends State<EditPage> {
     }
     widget.store.addListener(_update);
     _events = widget.store.events.listen((message) {
-      final photo = suggestionFor(message);
-      if (photo != null && photo == _awaited) _suggest();
+      final source = suggestionFor(message);
+      if (source != null && source == _awaited) {
+        _suggest(contents: _fromContents);
+      }
     });
     _loadNextRef();
   }
@@ -210,14 +213,21 @@ class _EditPageState extends State<EditPage> {
     }
   }
 
-  Future<void> _suggest() async {
+  /// From the photos, or, for a name only, from the [contents].
+  Future<void> _suggest({bool contents = false}) async {
     if (_suggesting) return;
     setState(() {
+      _fromContents = contents;
       _suggesting = true;
       _suggestError = null;
       _suggestion = null;
     });
-    final saved = _photos.where((id) => !_removed.contains(id)).firstOrNull;
+    final photo = _photos.where((id) => !_removed.contains(id)).firstOrNull;
+    final saved = contents
+        ? fromContents(_record!.id)
+        : photo == null
+        ? null
+        : fromPhoto(photo);
     // Set first, so that news arriving during the request isn't missed.
     _awaited = saved;
     try {
@@ -230,8 +240,12 @@ class _EditPageState extends State<EditPage> {
           _gaveUp = saved;
           throw why;
         }
-        found = status.found;
-        if (!status.pending) _awaited = null;
+        // An older one would only be replaced.
+        found = status.pending ? null : status.found;
+        if (!status.pending) {
+          _awaited = null;
+          if (contents && found == null) throw 'nothing in it has a name';
+        }
       } else {
         final photo = _added.first;
         found = await _api.suggest(photo.bytes, photo.name, type: photo.type);
@@ -352,6 +366,9 @@ class _EditPageState extends State<EditPage> {
     final parent = inventory?[_before.parentId ?? 0];
     final readyRef = _readyRef;
     final hasPhoto = _added.isNotEmpty || _photos.length > _removed.length;
+    final holds =
+        widget.store.inventory?.childrenOf(_record?.id ?? -1).isNotEmpty ??
+        false;
     return PopScope(
       canPop: !_changed && !_saving,
       onPopInvokedWithResult: (popped, _) {
@@ -452,6 +469,16 @@ class _EditPageState extends State<EditPage> {
                                       Icons.auto_awesome_outlined,
                                     ),
                                     label: const Text('Suggest with AI'),
+                                  ),
+                                if (holds)
+                                  OutlinedButton.icon(
+                                    onPressed: _suggesting || _awaited != null
+                                        ? null
+                                        : () => _suggest(contents: true),
+                                    icon: const Icon(
+                                      Icons.auto_awesome_outlined,
+                                    ),
+                                    label: const Text('Name from contents'),
                                   ),
                               ],
                             ),
@@ -614,10 +641,13 @@ class _EditPageState extends State<EditPage> {
 
   List<Widget> _suggestions() => [
     if (_suggesting || _awaited != null)
-      const Padding(
-        padding: EdgeInsets.only(top: 8),
+      Padding(
+        padding: const EdgeInsets.only(top: 8),
         child: Pulse(
-          child: Text('Looking at the photo. You can review what it suggests.'),
+          child: Text(
+            'Looking at ${_fromContents ? 'what is in it' : 'the photo'}. '
+            'You can review what it suggests.',
+          ),
         ),
       ),
     if (_suggestError != null)

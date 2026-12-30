@@ -553,6 +553,13 @@ func DeleteRecord(ctx context.Context, input *struct {
 		return
 	}
 
+	if err = db.Unscoped().Where("record_id = ?", input.ID).Delete(&ContentsName{}).Error; err != nil {
+		return
+	}
+	if err = db.Where("record_id = ? AND status IN ?", input.ID, []string{JobStatusPending, JobStatusFailed}).Delete(&SuggestionJob{}).Error; err != nil {
+		return
+	}
+
 	tx := db.Unscoped().Where("id = ?", input.ID).Delete(&Record{})
 	if tx.Error != nil {
 		err = tx.Error

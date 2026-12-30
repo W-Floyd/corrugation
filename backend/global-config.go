@@ -23,6 +23,8 @@ type GlobalConfig struct {
 	OllamaNumCtx               int
 	OllamaImageMaxDim          int
 	OllamaSuggestPrompt        string
+	// Empty = built-in default.
+	OllamaContentsPrompt       string
 	BackfillSuggestionsOnStart bool
 }
 

@@ -47,6 +47,8 @@ type GlobalConfigBody struct {
 	OllamaNumCtx               int    `json:"ollamaNumCtx" doc:"Ollama context window size (num_ctx) for image suggestions"`
 	OllamaImageMaxDim          int    `json:"ollamaImageMaxDim" doc:"Max image dimension (px) before sending to Ollama; 0 = no resize"`
 	OllamaSuggestPrompt        string `json:"ollamaSuggestPrompt" doc:"Prompt sent to Ollama for content suggestions; empty = built-in default"`
+	// nil, as from clients that predate it, leaves it as it is.
+	OllamaContentsPrompt *string `json:"ollamaContentsPrompt,omitempty" doc:"Prompt sent to Ollama to name a record from what is in it; empty = built-in default"`
 
 	// Read-only: values that will be applied from env vars on next restart.
 	EnvInfinityTextModel   string `json:"envInfinityTextModel" doc:"Infinity text model from env/CLI"`
@@ -71,6 +73,7 @@ type UserConfigBody struct {
 	OllamaNumCtx               *int    `json:"ollamaNumCtx,omitempty" doc:"Override Ollama context window size"`
 	OllamaImageMaxDim          *int    `json:"ollamaImageMaxDim,omitempty" doc:"Override max image dimension sent to Ollama"`
 	OllamaSuggestPrompt        *string `json:"ollamaSuggestPrompt,omitempty" doc:"Override suggestion prompt"`
+	OllamaContentsPrompt       *string `json:"ollamaContentsPrompt,omitempty" doc:"Override the prompt that names a record from what is in it"`
 }
 
 func barcodeFormatsToSlice(s string) []string {
@@ -121,6 +124,7 @@ func GetGlobalConfig(_ context.Context, _ *struct{}) (output *struct{ Body Globa
 	effInfText, effInfImage, effInfQueryPrefix, effInfDocPrefix := effectiveInfinityConfig(nil)
 	envOllamaAddr, envOllamaModel, envOllamaNumCtx, envOllamaImageMaxDim := EnvOllamaConfig()
 	envInfText, envInfImage, envInfQueryPrefix, _ := EnvInfinityConfig()
+	contentsPrompt := effectiveContentsPrompt(nil)
 	output = &struct{ Body GlobalConfigBody }{Body: GlobalConfigBody{
 		LogLevel:                          cfg.LogLevel,
 		BackfillLegacyEmbeddingsOnStart:   cfg.BackfillLegacyEmbeddingsOnStart,
@@ -140,6 +144,7 @@ func GetGlobalConfig(_ context.Context, _ *struct{}) (output *struct{ Body Globa
 		OllamaNumCtx:                      effectiveNumCtx,
 		OllamaImageMaxDim:                 effectiveImageMaxDim,
 		OllamaSuggestPrompt:               effectivePrompt,
+		OllamaContentsPrompt:              &contentsPrompt,
 		EnvInfinityTextModel:              envInfText,
 		EnvInfinityImageModel:             envInfImage,
 		EnvInfinityQueryPrefix:            envInfQueryPrefix,
@@ -183,6 +188,18 @@ func PutGlobalConfig(ctx context.Context, input *struct {
 		OllamaImageMaxDim:                 input.Body.OllamaImageMaxDim,
 		OllamaSuggestPrompt:               input.Body.OllamaSuggestPrompt,
 	}
+	if p := input.Body.OllamaContentsPrompt; p != nil {
+		// Clients send back what GET showed. Saved, the default would miss improvements to it.
+		if *p != ollamaContentsPrompt {
+			cfg.OllamaContentsPrompt = *p
+		}
+	} else {
+		var saved GlobalConfig
+		if saved, err = loadGlobalConfig(); err != nil {
+			return
+		}
+		cfg.OllamaContentsPrompt = saved.OllamaContentsPrompt
+	}
 	if err = saveGlobalConfig(cfg); err != nil {
 		return
 	}
@@ -215,6 +232,7 @@ func GetUserConfig(ctx context.Context, _ *struct{}) (output *struct{ Body UserC
 		OllamaNumCtx:               u.OllamaNumCtx,
 		OllamaImageMaxDim:          u.OllamaImageMaxDim,
 		OllamaSuggestPrompt:        u.OllamaSuggestPrompt,
+		OllamaContentsPrompt:       u.OllamaContentsPrompt,
 	}
 	if u.EnabledBarcodeFormats != nil {
 		s := barcodeFormatsToSlice(*u.EnabledBarcodeFormats)
@@ -248,6 +266,7 @@ func PutUserConfig(ctx context.Context, input *struct {
 	u.OllamaNumCtx = input.Body.OllamaNumCtx
 	u.OllamaImageMaxDim = input.Body.OllamaImageMaxDim
 	u.OllamaSuggestPrompt = input.Body.OllamaSuggestPrompt
+	u.OllamaContentsPrompt = input.Body.OllamaContentsPrompt
 	if input.Body.EnabledBarcodeFormats != nil {
 		s := barcodeFormatsToString(*input.Body.EnabledBarcodeFormats)
 		u.EnabledBarcodeFormats = &s

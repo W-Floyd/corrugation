@@ -411,6 +411,132 @@ void main() {
     expect(find.text('#5'), findsNothing);
   });
 
+  testWidgets('a box without a name goes by the AI’s for its contents', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(700, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await open(
+      tester,
+      before: () => server
+        ..suggestion = {'status': 'ready', 'name': 'Photographed'}
+        ..names = {
+          5: {'status': 'ready', 'name': 'Camping Gear'},
+          7: {'status': 'pending'},
+          11: {'status': 'ready', 'name': 'Unwanted'},
+          13: {'status': 'ready', 'name': 'Unneeded'},
+        }
+        ..records.addAll([
+          {'ID': 5, 'ReferenceNumber': 'CZM5'},
+          {'ID': 6, 'ParentID': 5, 'Title': 'Tent'},
+          {'ID': 7, 'ReferenceNumber': 'CZM7'},
+          {'ID': 8, 'ParentID': 7, 'Title': 'Rope'},
+          // Nothing in it to go by, but it has a photo.
+          {
+            'ID': 9,
+            'Artifacts': [
+              {'ID': 7},
+            ],
+          },
+          {'ID': 10, 'ParentID': 9},
+          {
+            'ID': 11,
+            'ReferenceNumber': 'CZM11',
+            'ExcludeFromSuggestionSearch': true,
+          },
+          {'ID': 12, 'ParentID': 11, 'Title': 'Rope'},
+          {'ID': 13, 'Title': 'Shelf'},
+          {'ID': 14, 'ParentID': 13, 'Title': 'Rope'},
+        ]),
+    );
+    for (final name in [
+      'CZM5 · Camping Gear', 'CZM7', 'Photographed', 'CZM11', 'Shelf', //
+    ]) {
+      expect(find.text(name), findsOneWidget, reason: name);
+    }
+    expect(find.text('Generating…'), findsOneWidget);
+
+    server
+      ..names![7] = {'status': 'ready', 'name': 'Ropes'}
+      ..socket.incoming.add('suggestion_progress:0:record:7');
+    await tester.pumpAndSettle();
+    expect(find.text('CZM7 · Ropes'), findsOneWidget);
+    expect(find.text('Generating…'), findsNothing);
+
+    // Something new at any depth has it named again, by its old name until then.
+    server
+      ..names![5] = {'status': 'stale', 'name': 'Camping Gear'}
+      ..records.add({'ID': 15, 'ParentID': 6, 'Title': 'Peg'})
+      ..socket.incoming.add('update');
+    await tester.pumpAndSettle();
+    expect(find.text('CZM5 · Camping Gear'), findsOneWidget);
+    expect(find.text('Generating…'), findsOneWidget);
+
+    // Emptied, it has nothing to go by.
+    server
+      ..records.removeWhere((r) => [6, 15].contains(r['ID']))
+      ..socket.incoming.add('update');
+    await tester.pumpAndSettle();
+    expect(find.text('CZM5'), findsOneWidget);
+    expect(find.text('Generating…'), findsNothing);
+  });
+
+  testWidgets('goes by photos where the server can’t name boxes', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      before: () => server
+        ..names = null
+        ..suggestion = {'status': 'ready', 'name': 'Photographed'}
+        ..records.addAll([
+          {
+            'ID': 5,
+            'Artifacts': [
+              {'ID': 7},
+            ],
+          },
+          {'ID': 6, 'ParentID': 5, 'Title': 'Tent'},
+        ]),
+    );
+    expect(find.text('Photographed'), findsOneWidget);
+  });
+
+  testWidgets('names a box from its contents while editing', (tester) async {
+    await open(
+      tester,
+      before: () => server.records.addAll([
+        {'ID': 5, 'ReferenceNumber': 'CZM5'},
+        {'ID': 6, 'ParentID': 5, 'Title': 'Tent'},
+      ]),
+    );
+    await details(tester, 'CZM5');
+    await tap(tester, find.text('Edit'));
+    expect(find.text('Suggest with AI'), findsNothing);
+    await tap(tester, find.text('Name from contents'));
+    expect(
+      find.text('No suggestion: nothing in it has a name'),
+      findsOneWidget,
+    );
+    server.names![5] = {'status': 'stale', 'name': 'Old'};
+    await tap(tester, find.text('Name from contents'));
+    expect(find.textContaining('Looking at what is in it'), findsOneWidget);
+    expect(find.text('Old'), findsNothing);
+    server
+      ..names![5] = {'status': 'ready', 'name': 'Camping Gear'}
+      ..socket.incoming.add('suggestion_progress:3:record:5');
+    await settle(tester);
+    expect(find.text('Camping Gear'), findsOneWidget);
+    expect(server.writes, isEmpty);
+    await tap(tester, find.text('Use'));
+    await tap(tester, find.text('Save'));
+    expect(
+      server.records.firstWhere((r) => r['ID'] == 5)['Title'],
+      'Camping Gear',
+    );
+  });
+
   testWidgets('says when the AI is still working on a name', (tester) async {
     await open(
       tester,

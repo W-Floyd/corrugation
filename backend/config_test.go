@@ -69,6 +69,7 @@ func cfgFullGlobalBody() GlobalConfigBody {
 		OllamaNumCtx:                      2048,
 		OllamaImageMaxDim:                 256,
 		OllamaSuggestPrompt:               "describe it",
+		OllamaContentsPrompt:              cfgStrPtr("name it"),
 	}
 }
 
@@ -129,6 +130,19 @@ func TestCfgGlobalConfigRoundTrip(t *testing.T) {
 		t.Fatalf("PUT must apply log level live, got %s", logLevel.Level())
 	}
 
+	// A client that predates the contents prompt doesn't know to send it back.
+	older := cfgFullGlobalBody()
+	older.OllamaContentsPrompt = nil
+	if resp := api.Put("/api/config/global", older); resp.Code != http.StatusOK || cfgStored(t).OllamaContentsPrompt != "name it" {
+		t.Fatalf("older client: %d, %q", resp.Code, cfgStored(t).OllamaContentsPrompt)
+	}
+
+	shown := cfgFullGlobalBody()
+	shown.OllamaContentsPrompt = &ollamaContentsPrompt
+	if resp := api.Put("/api/config/global", shown); resp.Code != http.StatusOK || cfgStored(t).OllamaContentsPrompt != "" {
+		t.Fatalf("default saved: %d, %q", resp.Code, cfgStored(t).OllamaContentsPrompt)
+	}
+
 	// Second PUT replaces everything: false booleans, nil dims and empty
 	// barcode list must clear, and the singleton must stay a single row.
 	clear := GlobalConfigBody{LogLevel: "error", EnabledBarcodeFormats: []string{}}
@@ -164,6 +178,9 @@ func TestCfgGlobalConfigGetShowsEffectiveValues(t *testing.T) {
 	}
 	if got.OllamaSuggestPrompt != ollamaSuggestPrompt {
 		t.Fatal("empty prompt should show built-in default")
+	}
+	if got.OllamaContentsPrompt == nil || *got.OllamaContentsPrompt != ollamaContentsPrompt {
+		t.Fatal("empty contents prompt should show built-in default")
 	}
 	if got.EnvInfinityTextModel != "env-text" || got.EnvInfinityImageModel != "env-img" || got.EnvInfinityQueryPrefix != "env-q" ||
 		got.EnvOllamaAddress != "http://env-ollama" || got.EnvOllamaVisionModel != "env-vision" || got.EnvOllamaNumCtx != 999 || got.EnvOllamaImageMaxDim != 77 {
@@ -540,6 +557,7 @@ func TestCfgUserConfigRoundTrip(t *testing.T) {
 		OllamaNumCtx:               cfgIntPtr(7),
 		OllamaImageMaxDim:          cfgIntPtr(0),
 		OllamaSuggestPrompt:        cfgStrPtr(""),
+		OllamaContentsPrompt:       cfgStrPtr("name it"),
 	}
 	if resp := api.Put("/api/config/user", full); resp.Code != 200 {
 		t.Fatalf("PUT: %d %s", resp.Code, resp.Body.String())

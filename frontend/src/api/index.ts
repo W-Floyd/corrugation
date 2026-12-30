@@ -361,6 +361,7 @@ export const api = {
     ollamaNumCtx: number;
     ollamaImageMaxDim: number;
     ollamaSuggestPrompt: string;
+    ollamaContentsPrompt?: string;
     envInfinityTextModel: string;
     envInfinityImageModel: string;
     envInfinityQueryPrefix: string;
@@ -392,6 +393,7 @@ export const api = {
     ollamaNumCtx: number;
     ollamaImageMaxDim: number;
     ollamaSuggestPrompt: string;
+    ollamaContentsPrompt?: string;
   }): Promise<void> {
     await apiFetch("/api/config/global", {
       method: "PUT",
@@ -412,6 +414,7 @@ export const api = {
     ollamaNumCtx?: number;
     ollamaImageMaxDim?: number;
     ollamaSuggestPrompt?: string;
+    ollamaContentsPrompt?: string;
   }> {
     const response = await apiFetch("/api/config/user");
     return response.json();
@@ -429,6 +432,7 @@ export const api = {
     ollamaNumCtx?: number | null;
     ollamaImageMaxDim?: number | null;
     ollamaSuggestPrompt?: string | null;
+    ollamaContentsPrompt?: string | null;
   }): Promise<void> {
     await apiFetch("/api/config/user", {
       method: "PUT",
