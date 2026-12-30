@@ -527,6 +527,37 @@ void main() {
     expect(find.textContaining('Looking at the photo'), findsOneWidget);
   });
 
+  testWidgets('moves here what looks like a photo', (tester) async {
+    await open(tester, link: {'r': '1'}, before: () => server.hits = [3, 4]);
+    await tap(tester, find.byIcon(Icons.move_to_inbox));
+    Future<void> photograph() async {
+      await tap(tester, find.byTooltip('Search by photo').last);
+      await tap(tester, find.text('Take photo'));
+      for (var i = 0; i < 3; i++) {
+        await settle(tester);
+      }
+    }
+
+    await photograph();
+    expect(picker.sources, [ImageSource.camera]);
+    expect(find.text('What looks like this'), findsOneWidget);
+    expect(find.text('In Garage › Tool box'), findsOneWidget);
+    await tap(tester, find.text('Kitchen'));
+    expect(server.records.last['ParentID'], 1);
+    // The rest stay, as there may be more of them.
+    expect(find.text('Iron'), findsOneWidget);
+
+    // Typing goes back to words.
+    await tester.enterText(find.byType(EditableText).last, 'garage');
+    await tester.pumpAndSettle(const Duration(milliseconds: 500));
+    expect(find.text('What looks like this'), findsNothing);
+
+    server.searchStatus = 500;
+    await photograph();
+    expect(find.textContaining('Couldn’t search by photo'), findsOneWidget);
+    expect(find.text('Moved just now'), findsOneWidget);
+  });
+
   testWidgets('moves, and undoes it', (tester) async {
     await open(tester, link: {'r': '1'});
     await details(tester, 'Tool box');

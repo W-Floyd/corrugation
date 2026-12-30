@@ -331,31 +331,7 @@ class RecordActions {
   }
 
   Future<void> searchByPhoto() async {
-    final take = canTakePhoto
-        ? await showModalBottomSheet<bool>(
-            context: context,
-            showDragHandle: true,
-            builder: (context) => SafeArea(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ListTile(
-                    leading: const Icon(Icons.photo_camera_outlined),
-                    title: const Text('Take photo'),
-                    onTap: () => Navigator.pop(context, true),
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.photo_library_outlined),
-                    title: const Text('Choose photo'),
-                    onTap: () => Navigator.pop(context, false),
-                  ),
-                ],
-              ),
-            ),
-          )
-        : false;
-    if (take == null) return;
-    final photo = await _photo(take ? () => takePhoto(context) : choosePhoto);
+    final photo = await _photo(() => takeOrChoosePhoto(context));
     if (photo == null) return;
     await _attempt('read the photo', () async {
       final small = await shrinkForSearch(photo.bytes);

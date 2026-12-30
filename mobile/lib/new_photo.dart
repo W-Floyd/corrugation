@@ -54,6 +54,34 @@ Future<NewPhoto?> choosePhoto() async {
   return file == null ? null : _read(file);
 }
 
+/// Asks which, where there is a camera. Null if none was got.
+Future<NewPhoto?> takeOrChoosePhoto(BuildContext context) async {
+  if (!canTakePhoto) return choosePhoto();
+  final take = await showModalBottomSheet<bool>(
+    context: context,
+    showDragHandle: true,
+    builder: (context) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.photo_camera_outlined),
+            title: const Text('Take photo'),
+            onTap: () => Navigator.pop(context, true),
+          ),
+          ListTile(
+            leading: const Icon(Icons.photo_library_outlined),
+            title: const Text('Choose photo'),
+            onTap: () => Navigator.pop(context, false),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (take == null || !context.mounted) return null;
+  return take ? takePhoto(context) : choosePhoto();
+}
+
 /// Photos taken just before Android, short of memory, closed this app behind the camera.
 Future<List<NewPhoto>> lostPhotos() async {
   if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return [];

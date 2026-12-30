@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import 'api.dart';
 import 'app_router.dart';
+import 'bring_page.dart';
 import 'commands.dart';
 import 'finder_page.dart';
 import 'inventory.dart';
@@ -459,6 +460,12 @@ class _HomePageState extends State<HomePage> {
         [letter('Shift+M', LogicalKeyboardKey.keyM, shift: true)],
       ),
       Command(
+        'Move items to ${container?.name ?? 'here'}',
+        Icons.move_to_inbox,
+        container == null ? null : () => _bring(container),
+        [letter('B', LogicalKeyboardKey.keyB)],
+      ),
+      Command(
         'Delete$inside',
         Icons.delete_outline,
         act(RecordAction.delete, highlighted),
@@ -732,6 +739,35 @@ class _HomePageState extends State<HomePage> {
     if (link != null && mounted) _open(link);
   }
 
+  /// Moves things from elsewhere into the container showing.
+  void _bring(Record here) {
+    _textFocus.unfocus();
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => BringPage(
+          store: _store,
+          here: here.id,
+          nameOf: (r) => _suggestions.nameFor(r) ?? r.name,
+          names: _suggestions,
+          scan: canFindByCamera
+              ? () => _scan(LabelPick.bring(_store.inventory![here.id] ?? here))
+              : null,
+        ),
+      ),
+    );
+  }
+
+  /// Nothing at the top level, which holds only containers for the most part.
+  Widget _bringButton(Place place) => switch (place.container) {
+    final here? => IconButton(
+      tooltip: withKey('Move items here', 'B'),
+      icon: const Icon(Icons.move_to_inbox),
+      onPressed: () => _bring(here),
+    ),
+    null => const SizedBox.shrink(),
+  };
+
   Future<T?> _scan<T>(LabelPick pick) => Navigator.push<T>(
     context,
     MaterialPageRoute(
@@ -780,6 +816,7 @@ class _HomePageState extends State<HomePage> {
             child: Row(
               children: [
                 _searchByPhotoButton,
+                _bringButton(place),
                 Expanded(
                   // Shrinks for large text on a small phone.
                   child: FittedBox(
@@ -806,7 +843,10 @@ class _HomePageState extends State<HomePage> {
                 spacing: 4,
                 children: [
                   Expanded(child: _searchBar(place)),
-                  if (_store.inventory != null) _searchByPhotoButton,
+                  if (_store.inventory != null) ...[
+                    _searchByPhotoButton,
+                    _bringButton(place),
+                  ],
                 ],
               ),
             ),

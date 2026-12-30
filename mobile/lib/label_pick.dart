@@ -30,6 +30,29 @@ class LabelPick {
         },
       );
 
+  /// What to move to [here], by its ID.
+  LabelPick.bring(Record here)
+    : this(
+        title: 'Move to ${here.name}',
+        hint: 'Tap the label of what to move',
+        choose: (inventory, link, found) {
+          if (found == null) {
+            return (value: null, why: 'No item has this label');
+          }
+          if (inventory.canHold(here.id, found)) {
+            return (value: found.id, why: null);
+          }
+          return (
+            value: null,
+            why: found.id == here.id
+                ? 'That is ${here.name} itself'
+                : inventory[found.id]?.parentId == here.id
+                ? '${found.name} is in ${here.name} already'
+                : '${here.name} is inside ${found.name}',
+          );
+        },
+      );
+
   /// The reference number to give [record], or a new item.
   LabelPick.number(Record? record)
     : this(

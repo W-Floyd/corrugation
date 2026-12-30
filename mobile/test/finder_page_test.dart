@@ -290,6 +290,29 @@ void main() {
       null,
       'This label has no reference number',
     ),
+    // Tool box is in Garage, and holds Iron.
+    (LabelPick.bring, 'Move to Tool box', '?r=4', 4, null),
+    (
+      LabelPick.bring,
+      'Move to Tool box',
+      '?l=CZM1',
+      null,
+      'Tool box is inside Garage',
+    ),
+    (
+      LabelPick.bring,
+      'Move to Tool box',
+      '?r=3',
+      null,
+      'Iron is in Tool box already',
+    ),
+    (
+      LabelPick.bring,
+      'Move to Tool box',
+      '?r=2',
+      null,
+      'That is Tool box itself',
+    ),
     (
       (Record _) => LabelPick.number(null),
       'Number the new item',
